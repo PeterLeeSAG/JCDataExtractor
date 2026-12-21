@@ -51,6 +51,7 @@
         /// 馬名
         /// </summary>
         public string horseName { get; set; }
+        public string horseId { get; set; }
 
         /// <summary>
         /// 烙號
@@ -66,6 +67,7 @@
         /// 騎師
         /// </summary>
         public string jockey { get; set; }
+        public string jockeyId { get; set; }
 
         /// <summary>
         /// 可能超磅
@@ -81,6 +83,7 @@
         /// 練馬師
         /// </summary>
         public string trainer { get; set; }
+        public string trainerId { get; set; }
 
         /// <summary>
         /// 國際評分
@@ -161,5 +164,6 @@
         /// 進口類別
         /// </summary>
         public string importCat { get; set; }
+        public bool isStandby { get; set; }
     }
 }

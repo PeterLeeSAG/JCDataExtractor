@@ -8,17 +8,38 @@
         /// <param name="url"></param>
         public RaceInfo(string url)
         {
-            if (string.IsNullOrEmpty(url) && url.Contains("?"))
+            if (string.IsNullOrWhiteSpace(url) || !url.Contains("?"))
             {
-                //example: https://racing.hkjc.com/racing/information/Chinese/Racing/LocalResults.aspx?RaceDate=2022/10/30&Racecourse=HV&RaceNo=10
-                var parameters = url.Split("?")[1].Split("&");
-                if (parameters.Length == 3)
+                return;
+            }
+
+            // Example: https://racing.hkjc.com/zh-hk/local/information/localresults?racedate=2026/12/20&Racecourse=ST&RaceNo=11
+            var parameterText = url.Split('?')[1];
+            var parameters = parameterText.Split('&');
+            foreach (var parameter in parameters)
+            {
+                var parts = parameter.Split(new[] { '=' }, 2);
+                if (parts.Length != 2)
                 {
-                    DateTime date;
-                    DateTime.TryParse(parameters[0].Split("=")[1], out date);
-                    this.date = date;
-                    course = parameters[1];
-                    raceNo = int.Parse(parameters[2]);
+                    continue;
+                }
+
+                var key = Uri.UnescapeDataString(parts[0]).Trim();
+                var value = Uri.UnescapeDataString(parts[1]).Trim();
+                if (key.Equals("RaceDate", StringComparison.OrdinalIgnoreCase) ||
+                    key.Equals("racedate", StringComparison.OrdinalIgnoreCase))
+                {
+                    DateTime.TryParse(value, out var raceDate);
+                    date = raceDate;
+                }
+                else if (key.Equals("Racecourse", StringComparison.OrdinalIgnoreCase))
+                {
+                    course = value;
+                }
+                else if (key.Equals("RaceNo", StringComparison.OrdinalIgnoreCase))
+                {
+                    int.TryParse(value, out var number);
+                    raceNo = number;
                 }
             }
         }

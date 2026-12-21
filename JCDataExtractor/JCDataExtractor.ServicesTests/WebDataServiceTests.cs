@@ -30,10 +30,47 @@ namespace JCDataExtractor.Services.Tests
               .Handle<Exception>()
               .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var results = await polly.ExecuteAsync(async () => await WebDataService.GetRaceCardEntries(DateTime.Parse("2023/03/11"), "st", 1)); //The date sb changed for available date
+            var results = await polly.ExecuteAsync(async () => await WebDataService.GetRaceCardEntries(DateTime.Parse("2026/12/23"), "HV", 1));
             //SHOW json here:
             Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(results)));
             Assert.AreEqual(true, (results.Count != 0 ? true : false));
+        }
+
+        [TestMethod()]
+        public async Task GetRaceCardsForMeetingTest()
+        {
+            var polly = Policy
+              .Handle<Exception>()
+              .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
+
+            var results = await polly.ExecuteAsync(async () =>
+                await WebDataService.GetRaceCardsForMeeting(DateTime.Parse("2026/12/23"), "HV"));
+
+            Assert.IsTrue(results.Count >= 9);
+        }
+
+        [TestMethod()]
+        public async Task GetRaceResultTest()
+        {
+            var polly = Policy
+              .Handle<Exception>()
+              .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
+
+            var result = await polly.ExecuteAsync(async () =>
+                await WebDataService.GetRaceResult(DateTime.Parse("2026/12/20"), "ST", 11));
+
+            Assert.IsTrue(result.entries.Count == 14);
+        }
+
+        [TestMethod()]
+        public void RaceInfoParsesCurrentUrl()
+        {
+            var info = new RaceInfo(
+                "https://racing.hkjc.com/zh-hk/local/information/localresults?racedate=2026/12/20&Racecourse=ST&RaceNo=11");
+
+            Assert.AreEqual(new DateTime(2026, 12, 20), info.date);
+            Assert.AreEqual("ST", info.course);
+            Assert.AreEqual(11, info.raceNo);
         }
 
         [TestMethod()]
@@ -233,8 +270,7 @@ namespace JCDataExtractor.Services.Tests
         [TestMethod()]
         public async Task GetHorseRecordTest()
         {
-            //https://racing.hkjc.com/racing/information/Chinese/Horse/Horse.aspx?HorseId=HK_2020_E131&Option=1
-            var horseID = "HK_2020_E131"; //"TODO: HK_2020_E131" is retired, need to update handling js
+            var horseID = "HK_2022_H447";
             var polly = Policy
                .Handle<Exception>()
                .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
