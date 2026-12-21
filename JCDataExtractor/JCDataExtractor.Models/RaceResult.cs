@@ -12,6 +12,9 @@ namespace JCDataExtractor.Models
         public string going { get; set; }
         public string prizeMoney { get; set; }
         public string raceTime { get; set; }
+        public int raceIndex { get; set; }
+        public string sectionalTime { get; set; }
+        public string raceCourseType { get; set; }
         public List<RaceResultEntry> entries { get; set; } = new();
         public List<RaceResultPayout> payouts { get; set; } = new();
         public List<RaceResultIncident> incidents { get; set; } = new();
@@ -50,5 +53,35 @@ namespace JCDataExtractor.Models
         public string horseName { get; set; }
         public string horseId { get; set; }
         public string incident { get; set; }
+    }
+
+    public class RaceOdds
+    {
+        public DateTime raceDate { get; set; }
+        public string raceCourse { get; set; }
+        public int raceNo { get; set; }
+        public List<RaceOddsPool> pools { get; set; } = new();
+    }
+
+    public class RaceOddsPool
+    {
+        public string poolId { get; set; }
+        public string oddsType { get; set; }
+        public string status { get; set; }
+        public string sellStatus { get; set; }
+        public string lastUpdateTime { get; set; }
+        public double guarantee { get; set; }
+        public double minTicketCost { get; set; }
+        public List<RaceOddsNode> odds { get; set; } = new();
+    }
+
+    public class RaceOddsNode
+    {
+        public string combination { get; set; }
+        public string oddsValue { get; set; }
+        public bool hotFavourite { get; set; }
+        public string oddsDropValue { get; set; }
+        public string bankerCombination { get; set; }
+        public string bankerOddsValue { get; set; }
     }
 }

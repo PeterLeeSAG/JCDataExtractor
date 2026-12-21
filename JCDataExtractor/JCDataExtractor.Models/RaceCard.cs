@@ -12,6 +12,8 @@
         public string raceClass { get; set; }
         public string ratingRange { get; set; }
         public string prizeMoney { get; set; }
+        public string raceStartTime { get; set; }
+        public int raceIndex { get; set; }
         public List<RaceCardEntry> RaceCardEntries { get; set; }
         public List<RaceCardEntry> StandbyRaceCardEntries { get; set; }
     }

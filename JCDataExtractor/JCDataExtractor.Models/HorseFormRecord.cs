@@ -101,6 +101,10 @@ namespace JCDataExtractor.Models
         /// 配備
         /// </summary>
         public string gear { get; set; }
+        public string season { get; set; }
+        public string raceCourse { get; set; }
+        public int raceNo { get; set; }
+        public string videoUrl { get; set; }
 
 
         public RaceInfo GetRaceInfo()

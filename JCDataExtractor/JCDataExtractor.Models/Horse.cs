@@ -14,9 +14,17 @@ namespace JCDataExtractor.Models
     {
         public string id { get; set; }
         public string name { get; set; }
+        public string brandNo { get; set; }
+        public string imageUrl { get; set; }
+        public bool isRetired { get; set; }
         public HorseInfo info { get; set; }
         public List<JockeyRaceStats> JockeyRaceStatsList { get; set; }
         public List<HorseFormRecord> horseFormRecords { get; set; }
+        public List<HorseRatingRecord> ratingRecords { get; set; }
+        public List<HorsePerformanceRecord> performanceRecords { get; set; }
+        public List<HorseTrackworkRecord> trackworkRecords { get; set; }
+        public List<HorseMovementRecord> movementRecords { get; set; }
+        public List<HorseVeterinaryRecord> veterinaryRecords { get; set; }
     }
 
     public class HorseItem
@@ -110,5 +118,57 @@ namespace JCDataExtractor.Models
         public string dam { get; set; }
         public string damSire { get; set; }
         public List<HorseItem> sameSire { get; set; }
+    }
+
+    public class HorseRatingRecord
+    {
+        public DateTime raceDate { get; set; }
+        public int rating { get; set; }
+        public string placing { get; set; }
+        public int bodyWeight { get; set; }
+        public string raceCourse { get; set; }
+        public string track { get; set; }
+        public int distance { get; set; }
+        public string course { get; set; }
+        public string going { get; set; }
+        public string raceClass { get; set; }
+    }
+
+    public class HorsePerformanceRecord
+    {
+        public string performanceCategory { get; set; }
+        public string surface { get; set; }
+        public string distance { get; set; }
+        public int runs { get; set; }
+        public int wins { get; set; }
+        public int seconds { get; set; }
+        public int thirds { get; set; }
+        public int unplaced { get; set; }
+    }
+
+    public class HorseTrackworkRecord
+    {
+        public DateTime workDate { get; set; }
+        public string workType { get; set; }
+        public string raceCourse { get; set; }
+        public string track { get; set; }
+        public string workout { get; set; }
+        public string gear { get; set; }
+        public string jockey { get; set; }
+        public string videoUrl { get; set; }
+    }
+
+    public class HorseMovementRecord
+    {
+        public string fromLocation { get; set; }
+        public string toLocation { get; set; }
+        public DateTime arrivalDate { get; set; }
+    }
+
+    public class HorseVeterinaryRecord
+    {
+        public DateTime recordDate { get; set; }
+        public string details { get; set; }
+        public DateTime passedOnDate { get; set; }
     }
 }
