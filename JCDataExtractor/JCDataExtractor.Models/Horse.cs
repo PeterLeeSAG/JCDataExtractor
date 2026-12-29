@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics.Metrics;
@@ -12,25 +12,25 @@ namespace JCDataExtractor.Models
 {
     public class Horse
     {
-        public string id { get; set; }
-        public string name { get; set; }
-        public string brandNo { get; set; }
-        public string imageUrl { get; set; }
+        public string id { get; set; } = string.Empty;
+        public string name { get; set; } = string.Empty;
+        public string brandNo { get; set; } = string.Empty;
+        public string imageUrl { get; set; } = string.Empty;
         public bool isRetired { get; set; }
-        public HorseInfo info { get; set; }
-        public List<JockeyRaceStats> JockeyRaceStatsList { get; set; }
-        public List<HorseFormRecord> horseFormRecords { get; set; }
-        public List<HorseRatingRecord> ratingRecords { get; set; }
-        public List<HorsePerformanceRecord> performanceRecords { get; set; }
-        public List<HorseTrackworkRecord> trackworkRecords { get; set; }
-        public List<HorseMovementRecord> movementRecords { get; set; }
-        public List<HorseVeterinaryRecord> veterinaryRecords { get; set; }
+        public HorseInfo info { get; set; } = new HorseInfo();
+        public List<JockeyRaceStats> JockeyRaceStatsList { get; set; } = new List<JockeyRaceStats>();
+        public List<HorseFormRecord> horseFormRecords { get; set; } = new List<HorseFormRecord>();
+        public List<HorseRatingRecord> ratingRecords { get; set; } = new List<HorseRatingRecord>();
+        public List<HorsePerformanceRecord> performanceRecords { get; set; } = new List<HorsePerformanceRecord>();
+        public List<HorseTrackworkRecord> trackworkRecords { get; set; } = new List<HorseTrackworkRecord>();
+        public List<HorseMovementRecord> movementRecords { get; set; } = new List<HorseMovementRecord>();
+        public List<HorseVeterinaryRecord> veterinaryRecords { get; set; } = new List<HorseVeterinaryRecord>();
     }
 
     public class HorseItem
     {
-        public string horseName { get; set; }
-        public string horseID { get; set; }
+        public string horseName { get; set; } = string.Empty;
+        public string horseID { get; set; } = string.Empty;
     }
 
     /*
@@ -75,70 +75,70 @@ namespace JCDataExtractor.Models
     */
     public class HorseInfoTable
     {                                         
-        public string countryOrigin            { get; set; }
-        public string age                      { get; set; }
-        public string colour                   { get; set; }
-        public string sex	                   { get; set; }
-        public string importType	           { get; set; }
-        public string seasonStakes             { get; set; }
-        public string totalStakes              { get; set; }
-        public string countFirstThreeAndStarts { get; set; }
-        public string countStartsInPast10Races { get; set; }
-        public string currentStableLocation    { get; set; }
-        public string arrivalDate              { get; set; }
-        public string trainer                  { get; set; }
-        public string owner                    { get; set; }
-        public string currentRating	           { get; set; }
-        public string startofSeasonRating	   { get; set; }
-        public string sire                     { get; set; }
-        public string dam	                   { get; set; }
-        public string damSire	               { get; set; }
-        public List<HorseItem> sameSire           { get; set; }
+        public string countryOrigin            { get; set; } = string.Empty;
+        public string age                      { get; set; } = string.Empty;
+        public string colour                   { get; set; } = string.Empty;
+        public string sex	                   { get; set; } = string.Empty;
+        public string importType	           { get; set; } = string.Empty;
+        public string seasonStakes             { get; set; } = string.Empty;
+        public string totalStakes              { get; set; } = string.Empty;
+        public string countFirstThreeAndStarts { get; set; } = string.Empty;
+        public string countStartsInPast10Races { get; set; } = string.Empty;
+        public string currentStableLocation    { get; set; } = string.Empty;
+        public string arrivalDate              { get; set; } = string.Empty;
+        public string trainer                  { get; set; } = string.Empty;
+        public string owner                    { get; set; } = string.Empty;
+        public string currentRating	           { get; set; } = string.Empty;
+        public string startofSeasonRating	   { get; set; } = string.Empty;
+        public string sire                     { get; set; } = string.Empty;
+        public string dam	                   { get; set; } = string.Empty;
+        public string damSire	               { get; set; } = string.Empty;
+        public List<HorseItem> sameSire           { get; set; } = new List<HorseItem>();
     }
 
     public class HorseInfo
     {
-        public string countryOrigin { get; set; }
+        public string countryOrigin { get; set; } = string.Empty;
         public int age { get; set; }
-        public string colour { get; set; }
-        public string sex { get; set; }
-        public string importType { get; set; }
+        public string colour { get; set; } = string.Empty;
+        public string sex { get; set; } = string.Empty;
+        public string importType { get; set; } = string.Empty;
         public int seasonStakes { get; set; }
         public int totalStakes { get; set; }
-        public int[] countFirstThreeAndStarts { get; set; }
+        public int[] countFirstThreeAndStarts { get; set; } = Array.Empty<int>();
         public int countStartsInPast10Races { get; set; }
-        public string currentStableLocation { get; set; }
+        public string currentStableLocation { get; set; } = string.Empty;
         public DateTime arrivalDate { get; set; }
         public DateTime importDate { get; set; }
-        public string trainer { get; set; }
-        public string owner { get; set; }
+        public string trainer { get; set; } = string.Empty;
+        public string owner { get; set; } = string.Empty;
         public int currentRating { get; set; }
         public int startofSeasonRating { get; set; }
-        public string sire { get; set; }
-        public string dam { get; set; }
-        public string damSire { get; set; }
-        public List<HorseItem> sameSire { get; set; }
+        public string sire { get; set; } = string.Empty;
+        public string dam { get; set; } = string.Empty;
+        public string damSire { get; set; } = string.Empty;
+        public List<HorseItem> sameSire { get; set; } = new List<HorseItem>();
     }
 
     public class HorseRatingRecord
     {
         public DateTime raceDate { get; set; }
         public int rating { get; set; }
-        public string placing { get; set; }
+        public string placing { get; set; } = string.Empty;
         public int bodyWeight { get; set; }
-        public string raceCourse { get; set; }
-        public string track { get; set; }
+        public string raceCourse { get; set; } = string.Empty;
+        public string track { get; set; } = string.Empty;
         public int distance { get; set; }
-        public string course { get; set; }
-        public string going { get; set; }
-        public string raceClass { get; set; }
+        public string course { get; set; } = string.Empty;
+        public string going { get; set; } = string.Empty;
+        public string raceClass { get; set; } = string.Empty;
     }
 
     public class HorsePerformanceRecord
     {
-        public string performanceCategory { get; set; }
-        public string surface { get; set; }
-        public string distance { get; set; }
+        public string performanceCategory { get; set; } = string.Empty;
+        public string surface { get; set; } = string.Empty;
+        public string distance { get; set; } = string.Empty;
         public int runs { get; set; }
         public int wins { get; set; }
         public int seconds { get; set; }
@@ -149,26 +149,26 @@ namespace JCDataExtractor.Models
     public class HorseTrackworkRecord
     {
         public DateTime workDate { get; set; }
-        public string workType { get; set; }
-        public string raceCourse { get; set; }
-        public string track { get; set; }
-        public string workout { get; set; }
-        public string gear { get; set; }
-        public string jockey { get; set; }
-        public string videoUrl { get; set; }
+        public string workType { get; set; } = string.Empty;
+        public string raceCourse { get; set; } = string.Empty;
+        public string track { get; set; } = string.Empty;
+        public string workout { get; set; } = string.Empty;
+        public string gear { get; set; } = string.Empty;
+        public string jockey { get; set; } = string.Empty;
+        public string videoUrl { get; set; } = string.Empty;
     }
 
     public class HorseMovementRecord
     {
-        public string fromLocation { get; set; }
-        public string toLocation { get; set; }
+        public string fromLocation { get; set; } = string.Empty;
+        public string toLocation { get; set; } = string.Empty;
         public DateTime arrivalDate { get; set; }
     }
 
     public class HorseVeterinaryRecord
     {
         public DateTime recordDate { get; set; }
-        public string details { get; set; }
+        public string details { get; set; } = string.Empty;
         public DateTime passedOnDate { get; set; }
     }
 }

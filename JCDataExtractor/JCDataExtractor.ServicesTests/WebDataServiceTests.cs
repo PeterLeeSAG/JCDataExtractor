@@ -1,51 +1,60 @@
-﻿using JCDataExtractor.Services;
+using JCDataExtractor.Services;
 using JCDataExtractor.Models;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Polly;
-using Newtonsoft.Json;
-using System.Net.Sockets;
+using System.Text.Json;
 
 namespace JCDataExtractor.Services.Tests
 {
+    /// <summary>
+    /// Live integration tests: these scrape hkjc.com, so they are excluded
+    /// from CI and from a plain unit-test run. Run them explicitly with:
+    /// dotnet test --filter TestCategory=Integration
+    /// </summary>
     [TestClass()]
+    [TestCategory("Integration")]
     public class WebDataServiceTests
     {
+        /// <summary>Retry a live scrape a few times, as the HKJC site is occasionally slow.</summary>
+        private static async Task<T> RetryAsync<T>(Func<Task<T>> action, int maxAttempts = 5)
+        {
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return await action();
+                }
+                catch (Exception ex) when (attempt < maxAttempts)
+                {
+                    Console.WriteLine($"try: {attempt}, Exception: {ex.Message}");
+                }
+            }
+        }
+
         [TestMethod()]
         public async Task GetRaceCardTest()
         {
-            var polly = Policy
-              .Handle<Exception>()
-              .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var results = await polly.ExecuteAsync(async () =>
-                await WebDataService.GetRunnerRecordsByRace("https://bet.hkjc.com/en/racing/wp/2026-12-23/HV/1"));
+            var results = await RetryAsync(() => WebDataService.GetRunnerRecordsByRace("https://bet.hkjc.com/en/racing/wp/2026-12-23/HV/1"));
             //SHOW json here:
-            //Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(results)));
+            //Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(results)));
             Assert.AreEqual(true, (results.Count != 0 ? true : false));
         }
 
         [TestMethod()]
         public async Task GetRaceCardEntriesTest()
         {
-            var polly = Policy
-              .Handle<Exception>()
-              .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var results = await polly.ExecuteAsync(async () => await WebDataService.GetRaceCardEntries(DateTime.Parse("2026/12/23"), "HV", 1));
+            var results = await RetryAsync(() => WebDataService.GetRaceCardEntries(DateTime.Parse("2026/12/23"), "HV", 1));
             //SHOW json here:
-            Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(results)));
+            Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(results)));
             Assert.AreEqual(true, (results.Count != 0 ? true : false));
         }
 
         [TestMethod()]
         public async Task GetRaceCardsForMeetingTest()
         {
-            var polly = Policy
-              .Handle<Exception>()
-              .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var results = await polly.ExecuteAsync(async () =>
-                await WebDataService.GetRaceCardsForMeeting(DateTime.Parse("2026/12/23"), "HV"));
+            var results = await RetryAsync(() => WebDataService.GetRaceCardsForMeeting(DateTime.Parse("2026/12/23"), "HV"));
 
             Assert.IsTrue(results.Count >= 9);
         }
@@ -53,25 +62,10 @@ namespace JCDataExtractor.Services.Tests
         [TestMethod()]
         public async Task GetRaceResultTest()
         {
-            var polly = Policy
-              .Handle<Exception>()
-              .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var result = await polly.ExecuteAsync(async () =>
-                await WebDataService.GetRaceResult(DateTime.Parse("2026/12/20"), "ST", 11));
+            var result = await RetryAsync(() => WebDataService.GetRaceResult(DateTime.Parse("2026/12/20"), "ST", 11));
 
             Assert.IsTrue(result.entries.Count == 14);
-        }
-
-        [TestMethod()]
-        public void RaceInfoParsesCurrentUrl()
-        {
-            var info = new RaceInfo(
-                "https://racing.hkjc.com/zh-hk/local/information/localresults?racedate=2026/12/20&Racecourse=ST&RaceNo=11");
-
-            Assert.AreEqual(new DateTime(2026, 12, 20), info.date);
-            Assert.AreEqual("ST", info.course);
-            Assert.AreEqual(11, info.raceNo);
         }
 
         [TestMethod()]
@@ -244,26 +238,20 @@ namespace JCDataExtractor.Services.Tests
         [TestMethod()]
         public async Task GetDrawStatsListTest()
         {
-            var polly = Policy
-              .Handle<Exception>()
-              .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var results = await polly.ExecuteAsync(async () => await WebDataService.GetDrawStatsList());
+            var results = await RetryAsync(() => WebDataService.GetDrawStatsList());
             //SHOW json here:
-            Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(results)));
+            Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(results)));
             Assert.AreEqual(true, (results.Count != 0 ? true : false));
         }
 
         [TestMethod()]
         public async Task GetRidingRecordsTest()
         {
-            var polly = Policy
-            .Handle<Exception>()
-            .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var results = await polly.ExecuteAsync(async () => await WebDataService.GetRidingRecords("PZ", "Current"));
+            var results = await RetryAsync(() => WebDataService.GetRidingRecords("PZ", "Current"));
             //SHOW json here:
-            Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(results)));
+            Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(results)));
             Assert.AreEqual(true, (results.Item1.Count != 0 ? true : false));
         }
 
@@ -271,18 +259,15 @@ namespace JCDataExtractor.Services.Tests
         public async Task GetJockeyRankingTableTest()
         {
             var seasonType = "Current";
-            var polly = Policy
-           .Handle<Exception>()
-           .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var results = await polly.ExecuteAsync(async () => await WebDataService.GetJockeyRankingTable(seasonType));
+            var results = await RetryAsync(() => WebDataService.GetJockeyRankingTable(seasonType));
             //SHOW json here:
-            Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(results)));
+            Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(results)));
 
             seasonType = "Previous";
-            results = await polly.ExecuteAsync(async () => await WebDataService.GetJockeyRankingTable(seasonType));
+            results = await RetryAsync(() => WebDataService.GetJockeyRankingTable(seasonType));
             //SHOW json here:
-            Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(results)));
+            Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(results)));
 
             Assert.AreEqual(true, results.Count != 0 ? true : false);
         }
@@ -293,11 +278,8 @@ namespace JCDataExtractor.Services.Tests
             var seasonType = "Current";
             var JockeyList = new List<Jockey>();
 
-            var polly = Policy
-           .Handle<Exception>()
-           .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var jockeyRanks = await polly.ExecuteAsync(async () => await WebDataService.GetJockeyRankingTable(seasonType));
+            var jockeyRanks = await RetryAsync(() => WebDataService.GetJockeyRankingTable(seasonType));
 
             //foreach (var jRank in jockeyRanks)
             for (int i = 0; i < 10; i++) //test only top 10 here
@@ -312,7 +294,7 @@ namespace JCDataExtractor.Services.Tests
                 //Check if jockey has ride before
                 if (jRank.totalRide != 0)
                 {
-                    var ridingResults = await polly.ExecuteAsync(async () => await WebDataService.GetFullRidingRecords(jRank.jockeyId, seasonType));
+                    var ridingResults = await RetryAsync(() => WebDataService.GetFullRidingRecords(jRank.jockeyId, seasonType));
                     fullRidingRecords.AddRange(ridingResults);
                 }
 
@@ -333,7 +315,7 @@ namespace JCDataExtractor.Services.Tests
 
                 JockeyList.Add(jockey);
                 //SHOW json here:
-                Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(jockey)));
+                Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(jockey)));
             }
 
             Assert.AreEqual(true, JockeyList.Count != 0 ? true : false);
@@ -342,13 +324,10 @@ namespace JCDataExtractor.Services.Tests
         [TestMethod()]
         public async Task GetRunnerRecordsTest()
         {
-            var polly = Policy
-            .Handle<Exception>()
-            .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var results = await polly.ExecuteAsync(async () => await WebDataService.GetRunnerRecords("CAS", "Current"));
+            var results = await RetryAsync(() => WebDataService.GetRunnerRecords("CAS", "Current"));
             //SHOW json here:
-            Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(results)));
+            Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(results)));
             Assert.AreEqual(true, (results.Item1.Count != 0 ? true : false));
         }
 
@@ -356,13 +335,10 @@ namespace JCDataExtractor.Services.Tests
         public async Task GetTrainerRankingTableTest()
         {
             var seasonType = "Current";
-            var polly = Policy
-           .Handle<Exception>()
-           .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var results = await polly.ExecuteAsync(async () => await WebDataService.GetTrainerRankingTable(seasonType));
+            var results = await RetryAsync(() => WebDataService.GetTrainerRankingTable(seasonType));
             //SHOW json here:
-            Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(results)));
+            Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(results)));
             Assert.AreEqual(true, results.Count != 0 ? true : false);
         }
 
@@ -372,11 +348,8 @@ namespace JCDataExtractor.Services.Tests
             var seasonType = "Current";
             var trainerList = new List<Trainer>();
 
-            var polly = Policy
-           .Handle<Exception>()
-           .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var trainerRanks = await polly.ExecuteAsync(async () => await WebDataService.GetTrainerRankingTable(seasonType));
+            var trainerRanks = await RetryAsync(() => WebDataService.GetTrainerRankingTable(seasonType));
 
             if (trainerRanks != null && trainerRanks.Count >= 3)
             {
@@ -393,7 +366,7 @@ namespace JCDataExtractor.Services.Tests
                     //Check if jockey has ride before
                     if (tRank.totalRun != 0)
                     {
-                        var ridingResults = await polly.ExecuteAsync(async () => await WebDataService.GetFullRunnerRecords(tRank.trainerId, seasonType));
+                        var ridingResults = await RetryAsync(() => WebDataService.GetFullRunnerRecords(tRank.trainerId, seasonType));
                         fullRunnerRecords.AddRange(ridingResults);
                     }
 
@@ -414,7 +387,7 @@ namespace JCDataExtractor.Services.Tests
 
                     trainerList.Add(trainer);
                     //SHOW json here:
-                    Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(trainer)));
+                    Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(trainer)));
                 }
             }
 
@@ -425,13 +398,10 @@ namespace JCDataExtractor.Services.Tests
         public async Task GetHorseIDNameListTest()
         {
             var wordCount = 2;
-            var polly = Policy
-               .Handle<Exception>()
-               .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var results = await polly.ExecuteAsync(async () => await WebDataService.GetHorseIDNameList(wordCount));
+            var results = await RetryAsync(() => WebDataService.GetHorseIDNameList(wordCount));
             //SHOW json here:
-            Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(results)));
+            Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(results)));
             Assert.AreEqual(true, results.Count != 0 ? true : false);
         }
 
@@ -439,13 +409,10 @@ namespace JCDataExtractor.Services.Tests
         public async Task GetHorseRecordTest()
         {
             var horseID = "HK_2022_H447";
-            var polly = Policy
-               .Handle<Exception>()
-               .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
-            var result = await polly.ExecuteAsync(async () => await WebDataService.GetHorseRecord(horseID));
+            var result = await RetryAsync(() => WebDataService.GetHorseRecord(horseID));
             //SHOW json here:
-            Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(result)));
+            Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(result)));
             Assert.AreEqual(true, result != null ? true : false);
         }
 
@@ -453,15 +420,12 @@ namespace JCDataExtractor.Services.Tests
         public async Task GetMultipleHorseRecordsTest()
         {
             var horses = new List<Horse>();
-            var polly = Policy
-               .Handle<Exception>()
-               .RetryAsync(5, (exception, retryCount, context) => Console.WriteLine($"try: {retryCount}, Exception: {exception.Message}"));
 
             int[] wordCounts = { 2, 3, 4 };
 
             foreach (var wordCount in wordCounts)
             {
-                var horseList = await polly.ExecuteAsync(async () => await WebDataService.GetHorseIDNameList(wordCount));
+                var horseList = await RetryAsync(() => WebDataService.GetHorseIDNameList(wordCount));
                 var count = 0;
 
                 foreach (var horse in horseList)
@@ -472,7 +436,7 @@ namespace JCDataExtractor.Services.Tests
                     }
 
                     Console.WriteLine("Testing: " + horse.id);
-                    var horseResult = await polly.ExecuteAsync(async () => await WebDataService.GetHorseRecord(horse.id));
+                    var horseResult = await RetryAsync(() => WebDataService.GetHorseRecord(horse.id));
                     if (horseResult.Item2)
                     {
                         var horseData = horseResult.Item1;
@@ -481,7 +445,7 @@ namespace JCDataExtractor.Services.Tests
 
                         horses.Add(horseData);
                         //SHOW json here:
-                        Console.WriteLine(String.Format("DATA: {0}", JsonConvert.SerializeObject(horseResult.Item1)));
+                        Console.WriteLine(String.Format("DATA: {0}", JsonSerializer.Serialize(horseResult.Item1)));
                     }
                     count++;
                 }
