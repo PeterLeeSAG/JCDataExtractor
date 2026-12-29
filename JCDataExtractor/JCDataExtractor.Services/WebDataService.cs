@@ -19,6 +19,7 @@ namespace JCDataExtractor.Services
     public class WebDataService
     {
         private const string BaseUrl = "https://racing.hkjc.com";
+        private const int MaxRecordPages = 100;
         private static readonly HttpClient HttpClient;
         private static readonly object HorseListLock = new();
         private static List<Horse>? horseListCache;
@@ -206,14 +207,70 @@ namespace JCDataExtractor.Services
                 return "ratingChange";
             }
 
+            if (header.Contains("int'l") || header.Contains("intl") ||
+                header.Contains("international") || header.Contains("國際評分"))
+            {
+                return "intlRating";
+            }
+
+            if (header.Contains("over wt") || header.Contains("超磅"))
+            {
+                return "probableOverWeight";
+            }
+
+            if ((header.Contains("wt") && header.Contains("+/-")) || header.Contains("體重+/-"))
+            {
+                return "horseWeightDiff";
+            }
+
             if (header.Contains("horse wt") || header.Contains("排位體重") || header.Contains("馬匹體重"))
             {
                 return "horseWeightDeclare";
             }
 
-            if (header.Contains("actual wt") || header.Contains("實際負磅"))
+            if (header.Contains("actual wt") || header.Contains("act. wt") || header.Contains("實際負磅"))
             {
                 return "actualWeight";
+            }
+
+            if (header.Contains("best time") || header.Contains("最佳時間"))
+            {
+                return "bestTime";
+            }
+
+            if (header == "wfa" || header.Contains("分齡讓磅"))
+            {
+                return "handicapWeight";
+            }
+
+            if (header == "sex" || header.Contains("性別"))
+            {
+                return "sex";
+            }
+
+            if (header.Contains("season stakes") || header.Contains("今季獎金"))
+            {
+                return "seasonStakes";
+            }
+
+            if (header.Contains("owner") || header.Contains("馬主"))
+            {
+                return "owner";
+            }
+
+            if (header.Contains("sire") || header.Contains("父系"))
+            {
+                return "sire";
+            }
+
+            if (header.Contains("dam") || header.Contains("母系"))
+            {
+                return "dam";
+            }
+
+            if (header.Contains("import cat") || header.Contains("進口類別"))
+            {
+                return "importCat";
             }
 
             if (header.Contains("horse no") || header.Contains("馬匹編號") || header.Contains("馬號") || header.Contains("no.") || header == "編號")
@@ -256,7 +313,7 @@ namespace JCDataExtractor.Services
                 return "trainer";
             }
 
-            if (header.Contains("draw") || header.Contains("檔位"))
+            if (header.Contains("draw") || header == "dr." || header.Contains("檔位"))
             {
                 return "draw";
             }
@@ -276,7 +333,7 @@ namespace JCDataExtractor.Services
                 return "rating";
             }
 
-            if (header.Contains("place") || header.Contains("名次"))
+            if (header.Contains("place") || header.StartsWith("pla") || header.Contains("名次"))
             {
                 return "placing";
             }
@@ -299,11 +356,6 @@ namespace JCDataExtractor.Services
             if (header.Contains("win odds") || header.Contains("獨贏賠率") || header == "賠率")
             {
                 return "winOdds";
-            }
-
-            if (header.Contains("actual wt") || header.Contains("實際負磅"))
-            {
-                return "actualWeight";
             }
 
             if (header.Contains("race") || header.Contains("場次"))
@@ -384,6 +436,57 @@ namespace JCDataExtractor.Services
                 if (!result.ContainsKey(key))
                 {
                     result.Add(key, i);
+                }
+            }
+
+            return result;
+        }
+
+        private static readonly HashSet<string> KnownHeaderKeys = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "ratingChange", "intlRating", "probableOverWeight", "horseWeightDiff",
+            "horseWeightDeclare", "actualWeight", "bestTime", "handicapWeight", "sex",
+            "seasonStakes", "owner", "sire", "dam", "importCat", "horseNo", "last6Runs",
+            "colour", "horseName", "brandNo", "takeWeight", "jockey", "trainer", "draw",
+            "priority", "gear", "rating", "placing", "lengthBehind", "finishTime",
+            "runningPosition", "winOdds", "raceIndex", "trackCourse", "distance",
+            "going", "raceClass", "age", "count1st", "count2nd", "count3rd", "count4th",
+            "count5th", "total", "stakesWon"
+        };
+
+        /// <summary>
+        /// Map columns from the table's header row (the first row whose cells mostly
+        /// map to known header keys), never from a data row: cell values containing
+        /// keywords like "class" or "draw" would otherwise hijack column indexes.
+        /// </summary>
+        private static Dictionary<string, int> FindHeaderRow(HtmlNode table)
+        {
+            foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
+            {
+                var mapped = MapHeaders(row);
+                if (mapped.Keys.Count(key => KnownHeaderKeys.Contains(key)) >= 4)
+                {
+                    return mapped;
+                }
+            }
+
+            return new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Drop later duplicates by key, but always keep items whose key is
+        /// empty: an empty key means "unknown", not "same record".
+        /// </summary>
+        private static List<T> DedupeBy<T>(IEnumerable<T> items, Func<T, string?> keySelector)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var result = new List<T>();
+            foreach (var item in items)
+            {
+                var key = keySelector(item);
+                if (string.IsNullOrWhiteSpace(key) || seen.Add(key))
+                {
+                    result.Add(item);
                 }
             }
 
@@ -481,26 +584,38 @@ namespace JCDataExtractor.Services
                         colour = GetRaceCardColour(horseCell),
                         horseName = horseName,
                         horseId = horseId,
-                        brandNo = Cell(cells, headers, "brandNo", -1),
-                        takeWeight = Cell(cells, headers, "takeWeight", 4),
+                        brandNo = Cell(cells, headers, "brandNo", 4),
+                        takeWeight = Cell(cells, headers, "takeWeight", 5),
                         jockey = jockeyCellIndex >= 0 && jockeyCellIndex < cells.Length
                             ? LinkText(cells, headers, "jockey", -1)
                             : string.Empty,
                         jockeyId = jockeyCellIndex >= 0 && jockeyCellIndex < cells.Length
                             ? GetLinkId(cells[jockeyCellIndex], "jockeyid") ?? string.Empty
                             : string.Empty,
-                        draw = Cell(cells, headers, "draw", 6),
+                        probableOverWeight = Cell(cells, headers, "probableOverWeight", 7),
+                        draw = Cell(cells, headers, "draw", 8),
                         trainer = trainerCellIndex >= 0 && trainerCellIndex < cells.Length
                             ? LinkText(cells, headers, "trainer", -1)
                             : string.Empty,
                         trainerId = trainerCellIndex >= 0 && trainerCellIndex < cells.Length
                             ? GetLinkId(cells[trainerCellIndex], "trainerid") ?? string.Empty
                             : string.Empty,
-                        rating = Cell(cells, headers, "rating", 8),
-                        ratingChange = Cell(cells, headers, "ratingChange", 9),
-                        horseWeightDeclare = Cell(cells, headers, "horseWeightDeclare", 10),
-                        priority = Cell(cells, headers, "priority", 11),
-                        gear = Cell(cells, headers, "gear", 12),
+                        intlRating = Cell(cells, headers, "intlRating", 10),
+                        rating = Cell(cells, headers, "rating", 11),
+                        ratingChange = Cell(cells, headers, "ratingChange", 12),
+                        horseWeightDeclare = Cell(cells, headers, "horseWeightDeclare", 13),
+                        horseWeightDiff = Cell(cells, headers, "horseWeightDiff", 14),
+                        bestTime = Cell(cells, headers, "bestTime", 15),
+                        age = Cell(cells, headers, "age", 16),
+                        handicapWeight = Cell(cells, headers, "handicapWeight", 17),
+                        sex = Cell(cells, headers, "sex", 18),
+                        seasonStakes = Cell(cells, headers, "seasonStakes", 19),
+                        priority = Cell(cells, headers, "priority", 20),
+                        gear = Cell(cells, headers, "gear", 21),
+                        owner = Cell(cells, headers, "owner", 22),
+                        sire = Cell(cells, headers, "sire", 23),
+                        dam = Cell(cells, headers, "dam", 24),
+                        importCat = Cell(cells, headers, "importCat", 25),
                         isStandby = isStandbyTable
                     };
                     if (isStandbyTable)
@@ -516,11 +631,26 @@ namespace JCDataExtractor.Services
                         entry.jockey = string.Empty;
                         entry.jockeyId = string.Empty;
                         entry.draw = string.Empty;
+                        // Standby table has a different layout; do not carry over
+                        // main-table columns mapped above.
+                        entry.probableOverWeight = string.Empty;
+                        entry.intlRating = string.Empty;
+                        entry.ratingChange = string.Empty;
+                        entry.horseWeightDiff = string.Empty;
+                        entry.bestTime = string.Empty;
+                        entry.handicapWeight = string.Empty;
+                        entry.sex = string.Empty;
+                        entry.seasonStakes = string.Empty;
+                        entry.owner = string.Empty;
+                        entry.sire = string.Empty;
+                        entry.dam = string.Empty;
+                        entry.importCat = string.Empty;
                     }
 
                     if (!parsedRows.Any(existing =>
                             (!string.IsNullOrEmpty(existing.horseId) && existing.horseId == entry.horseId) ||
-                            existing.horseName.Equals(entry.horseName, StringComparison.OrdinalIgnoreCase)))
+                            (string.IsNullOrEmpty(existing.horseId) && string.IsNullOrEmpty(entry.horseId) &&
+                             existing.horseName.Equals(entry.horseName, StringComparison.OrdinalIgnoreCase))))
                     {
                         parsedRows.Add(entry);
                     }
@@ -536,14 +666,10 @@ namespace JCDataExtractor.Services
                 }
             }
 
-            entries = entries
-                .GroupBy(entry => entry.horseId ?? entry.horseName)
-                .Select(group => group.First())
-                .ToList();
-            standbyEntries = standbyEntries
-                .GroupBy(entry => entry.horseId ?? entry.horseName)
-                .Select(group => group.First())
-                .ToList();
+            entries = DedupeBy(entries, entry =>
+                string.IsNullOrEmpty(entry.horseId) ? entry.horseName : entry.horseId);
+            standbyEntries = DedupeBy(standbyEntries, entry =>
+                string.IsNullOrEmpty(entry.horseId) ? entry.horseName : entry.horseId);
 
             if (entries.Count == 0)
             {
@@ -681,6 +807,7 @@ namespace JCDataExtractor.Services
                 draw.hotPercentP = hotPercents.ElementAtOrDefault(1) ?? string.Empty;
                 draw.hotPercentF = hotPercents.ElementAtOrDefault(2) ?? string.Empty;
 
+                var headers = FindHeaderRow(table);
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                 {
                     var cells = DirectCells(row);
@@ -689,7 +816,6 @@ namespace JCDataExtractor.Services
                         continue;
                     }
 
-                    var headers = MapHeaders(row);
                     var drawText = Cell(cells, headers, "draw", 0);
                     if (!int.TryParse(Regex.Match(drawText, @"\d+")?.Value, out var drawNumber))
                     {
@@ -773,8 +899,8 @@ query rw_GetJockeyRanking($season: String) {
                 query
             });
             var result = new List<JockeyRaceRow>();
-            if (!document.RootElement.TryGetProperty("data", out var data) ||
-                !data.TryGetProperty("jockeyStat", out var jockeys) ||
+            if (!TryGetJsonProperty(document.RootElement, "data", out var data) ||
+                !TryGetJsonProperty(data, "jockeyStat", out var jockeys) ||
                 jockeys.ValueKind != JsonValueKind.Array)
             {
                 throw new HkjcNoInformationException($"HKJC returned no jockey ranking for season {seasonCode}.");
@@ -786,7 +912,7 @@ query rw_GetJockeyRanking($season: String) {
                 var jockeyName = GetJsonString(jockey, "name_en");
                 if (string.IsNullOrWhiteSpace(jockeyId) ||
                     string.IsNullOrWhiteSpace(jockeyName) ||
-                    !jockey.TryGetProperty("ssnStat", out var stats) ||
+                    !TryGetJsonProperty(jockey, "ssnStat", out var stats) ||
                     stats.ValueKind != JsonValueKind.Array)
                 {
                     continue;
@@ -866,8 +992,8 @@ query rw_GetTrainerRanking($season: String) {
                 query
             });
             var result = new List<TrainerRaceRow>();
-            if (!document.RootElement.TryGetProperty("data", out var data) ||
-                !data.TryGetProperty("trainerStat", out var trainers) ||
+            if (!TryGetJsonProperty(document.RootElement, "data", out var data) ||
+                !TryGetJsonProperty(data, "trainerStat", out var trainers) ||
                 trainers.ValueKind != JsonValueKind.Array)
             {
                 throw new HkjcNoInformationException($"HKJC returned no trainer ranking for season {seasonCode}.");
@@ -879,7 +1005,7 @@ query rw_GetTrainerRanking($season: String) {
                 var trainerName = GetJsonString(trainer, "name_en");
                 if (string.IsNullOrWhiteSpace(trainerId) ||
                     string.IsNullOrWhiteSpace(trainerName) ||
-                    !trainer.TryGetProperty("ssnStat", out var stats) ||
+                    !TryGetJsonProperty(trainer, "ssnStat", out var stats) ||
                     stats.ValueKind != JsonValueKind.Array)
                 {
                     continue;
@@ -945,7 +1071,35 @@ query rw_GetTrainerRanking($season: String) {
                 throw new HkjcNoInformationException("HKJC GraphQL returned an empty response.");
             }
 
-            return JsonDocument.Parse(responseText);
+            JsonDocument document;
+            try
+            {
+                document = JsonDocument.Parse(responseText);
+            }
+            catch (JsonException exception)
+            {
+                throw new HttpRequestException(
+                    "HKJC GraphQL returned a non-JSON response.", exception, response.StatusCode);
+            }
+
+            // A 200 response can still carry GraphQL errors. If there is no usable
+            // data, surface the error instead of masking it as "no information".
+            // Partial data alongside errors is returned to the caller as-is.
+            if (document.RootElement.ValueKind == JsonValueKind.Object &&
+                TryGetJsonProperty(document.RootElement, "errors", out var errors) &&
+                errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0 &&
+                (!TryGetJsonProperty(document.RootElement, "data", out var data) ||
+                 data.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined))
+            {
+                var messages = errors.EnumerateArray()
+                    .Select(error => GetJsonString(error, "message"))
+                    .Where(message => !string.IsNullOrWhiteSpace(message));
+                document.Dispose();
+                throw new HttpRequestException(
+                    $"HKJC GraphQL error: {string.Join("; ", messages)}");
+            }
+
+            return document;
         }
 
         private static async Task<string> GetSeasonCodeAsync(string season)
@@ -965,8 +1119,8 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 query
             });
 
-            if (!document.RootElement.TryGetProperty("data", out var data) ||
-                !data.TryGetProperty("racingSeasonPeriod", out var periods) ||
+            if (!TryGetJsonProperty(document.RootElement, "data", out var data) ||
+                !TryGetJsonProperty(data, "racingSeasonPeriod", out var periods) ||
                 periods.ValueKind != JsonValueKind.Array)
             {
                 throw new HkjcNoInformationException("HKJC returned no racing season period.");
@@ -1012,9 +1166,24 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             return fallback;
         }
 
+        /// <summary>TryGetProperty that returns false instead of throwing on non-object elements.</summary>
+        private static bool TryGetJsonProperty(JsonElement element, string propertyName, out JsonElement value)
+        {
+            if (element.ValueKind != JsonValueKind.Object)
+            {
+                value = default;
+                return false;
+            }
+
+            return element.TryGetProperty(propertyName, out value);
+        }
+
         private static string GetJsonString(JsonElement element, string propertyName)
         {
-            if (!element.TryGetProperty(propertyName, out var property))
+            // TryGetProperty throws on non-object elements (null/missing GraphQL
+            // objects such as an undeclared jockey or absent banker odds).
+            if (element.ValueKind != JsonValueKind.Object ||
+                !element.TryGetProperty(propertyName, out var property))
             {
                 return string.Empty;
             }
@@ -1029,7 +1198,8 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
 
         private static int GetJsonInt(JsonElement element, string propertyName)
         {
-            if (!element.TryGetProperty(propertyName, out var property))
+            if (element.ValueKind != JsonValueKind.Object ||
+                !element.TryGetProperty(propertyName, out var property))
             {
                 return 0;
             }
@@ -1090,6 +1260,7 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
 
             foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
             {
+                var headers = FindHeaderRow(table);
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                 {
                     var cells = DirectCells(row);
@@ -1098,7 +1269,6 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                         continue;
                     }
 
-                    var headers = MapHeaders(row);
                     var raceText = NormalizeText(row.InnerText);
                     var hasHorseFormHeader = cellsTextContains(raceText, "Index", "Win Odds") ||
                                              cellsTextContains(raceText, "場次", "獨贏");
@@ -1145,11 +1315,11 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 }
             }
 
-            result.horseFormRecords = result.horseFormRecords
-                .Where(record => record.index > 0)
-                .GroupBy(record => record.raceURL ?? record.index.ToString(CultureInfo.InvariantCulture))
-                .Select(group => group.First())
-                .ToList();
+            result.horseFormRecords = DedupeBy(
+                result.horseFormRecords.Where(record => record.index > 0),
+                record => string.IsNullOrEmpty(record.raceURL)
+                    ? record.index.ToString(CultureInfo.InvariantCulture)
+                    : record.raceURL);
 
             var sameSireLinks = document.DocumentNode.SelectNodes("//select//option[@value]");
             if (sameSireLinks != null)
@@ -1252,15 +1422,20 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             {
                 info.startofSeasonRating = ParseInt(value);
             }
-            else if (label.Contains("Sire", StringComparison.OrdinalIgnoreCase) ||
-                     label.Contains("父系", StringComparison.Ordinal))
-            {
-                info.sire = value;
-            }
             else if (label.Contains("Dam's Sire", StringComparison.OrdinalIgnoreCase) ||
                      label.Contains("外祖父", StringComparison.Ordinal))
             {
                 info.damSire = value;
+            }
+            else if (label.Contains("Same Sire", StringComparison.OrdinalIgnoreCase) ||
+                     label.Contains("同父", StringComparison.Ordinal))
+            {
+                // Handled via the same-sire option list; must not overwrite sire.
+            }
+            else if (label.Contains("Sire", StringComparison.OrdinalIgnoreCase) ||
+                     label.Contains("父系", StringComparison.Ordinal))
+            {
+                info.sire = value;
             }
             else if (label.Contains("Dam", StringComparison.OrdinalIgnoreCase) ||
                      label.Contains("母系", StringComparison.Ordinal))
@@ -1271,7 +1446,7 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
 
         private static void MapHorseInfoFallback(HorseInfo info, string bodyText)
         {
-            if (info.countryOrigin == null)
+            if (string.IsNullOrEmpty(info.countryOrigin))
             {
                 var match = Regex.Match(bodyText, @"Country of Origin\s*/\s*Age\s*:\s*(.*?)\s+Colour");
                 if (match.Success)
@@ -1342,6 +1517,30 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             return await GetHorseIDNameList();
         }
 
+        /// <summary>
+        /// True only when a pager link actually points at the next page, not when
+        /// any link on the page happens to read "Next".
+        /// </summary>
+        private static bool HasNextPageLink(HtmlDocument document, int pageID)
+        {
+            return document.DocumentNode
+                .SelectNodes("//a[@href]")
+                ?.Any(link =>
+                {
+                    var text = NormalizeText(link.InnerText);
+                    if (!text.Equals("Next", StringComparison.OrdinalIgnoreCase) &&
+                        !text.Equals("下一頁", StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+
+                    var href = link.GetAttributeValue("href", string.Empty);
+                    var pageValue = GetQueryValue(href, "PageNum", "pagenum", "page");
+                    return pageValue == null ||
+                           (int.TryParse(pageValue, out var nextPage) && nextPage > pageID);
+                }) == true;
+        }
+
         public static async Task<Tuple<List<RidingRecord>, bool>> GetRidingRecords(string jockeyID, string seasonType, int pageID = 1)
         {
             if (string.IsNullOrWhiteSpace(jockeyID))
@@ -1353,13 +1552,11 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             var url = $"{BaseUrl}/en-us/local/information/jockeypastrec?jockeyid={Uri.EscapeDataString(jockeyID)}&season={season}&PageNum={pageID}";
             var document = await GetDocumentAsync(url);
             var result = new List<RidingRecord>();
-            var isNextPage = document.DocumentNode
-                .SelectNodes("//a[@href]")
-                ?.Any(link => NormalizeText(link.InnerText).Equals("Next", StringComparison.OrdinalIgnoreCase) ||
-                              NormalizeText(link.InnerText).Equals("下一頁", StringComparison.Ordinal)) == true;
+            var isNextPage = HasNextPageLink(document, pageID);
 
             foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
             {
+                var headers = FindHeaderRow(table);
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                 {
                     var cells = DirectCells(row);
@@ -1368,7 +1565,6 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                         continue;
                     }
 
-                    var headers = MapHeaders(row);
                     var raceLink = cells[0].SelectSingleNode(".//a[@href]");
                     var indexText = raceLink == null ? Text(cells[0]) : Text(raceLink);
                     if (!int.TryParse(Regex.Match(indexText, @"\d+")?.Value, out var index))
@@ -1396,11 +1592,11 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 }
             }
 
-            result = result
-                .Where(record => record.index > 0)
-                .GroupBy(record => record.raceURL ?? record.index.ToString(CultureInfo.InvariantCulture))
-                .Select(group => group.First())
-                .ToList();
+            result = DedupeBy(
+                result.Where(record => record.index > 0),
+                record => string.IsNullOrEmpty(record.raceURL)
+                    ? record.index.ToString(CultureInfo.InvariantCulture)
+                    : record.raceURL);
 
             if (result.Count == 0)
             {
@@ -1421,9 +1617,12 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 result.AddRange(page.Item1);
                 isNextPage = page.Item2;
                 pageID++;
-            } while (isNextPage);
+            } while (isNextPage && pageID <= MaxRecordPages);
 
-            return result;
+            return DedupeBy(result, record =>
+                string.IsNullOrEmpty(record.raceURL)
+                    ? record.index.ToString(CultureInfo.InvariantCulture)
+                    : record.raceURL);
         }
 
         public static async Task<Tuple<List<RunnerRecord>, bool>> GetRunnerRecords(string trainerID, string seasonType, int pageID = 1)
@@ -1437,13 +1636,11 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             var url = $"{BaseUrl}/en-us/local/information/trainerpastrec?trainerid={Uri.EscapeDataString(trainerID)}&season={season}&PageNum={pageID}";
             var document = await GetDocumentAsync(url);
             var result = new List<RunnerRecord>();
-            var isNextPage = document.DocumentNode
-                .SelectNodes("//a[@href]")
-                ?.Any(link => NormalizeText(link.InnerText).Equals("Next", StringComparison.OrdinalIgnoreCase) ||
-                              NormalizeText(link.InnerText).Equals("下一頁", StringComparison.Ordinal)) == true;
+            var isNextPage = HasNextPageLink(document, pageID);
 
             foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
             {
+                var headers = FindHeaderRow(table);
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                 {
                     var cells = DirectCells(row);
@@ -1459,7 +1656,6 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                         continue;
                     }
 
-                    var headers = MapHeaders(row);
                     result.Add(new RunnerRecord
                     {
                         index = index,
@@ -1483,11 +1679,11 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 }
             }
 
-            result = result
-                .Where(record => record.index > 0)
-                .GroupBy(record => record.raceURL ?? record.index.ToString(CultureInfo.InvariantCulture))
-                .Select(group => group.First())
-                .ToList();
+            result = DedupeBy(
+                result.Where(record => record.index > 0),
+                record => string.IsNullOrEmpty(record.raceURL)
+                    ? record.index.ToString(CultureInfo.InvariantCulture)
+                    : record.raceURL);
 
             if (result.Count == 0)
             {
@@ -1508,9 +1704,12 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 result.AddRange(page.Item1);
                 isNextPage = page.Item2;
                 pageID++;
-            } while (isNextPage);
+            } while (isNextPage && pageID <= MaxRecordPages);
 
-            return result;
+            return DedupeBy(result, record =>
+                string.IsNullOrEmpty(record.raceURL)
+                    ? record.index.ToString(CultureInfo.InvariantCulture)
+                    : record.raceURL);
         }
 
         public static async Task<RaceResult> GetRaceResult(DateTime raceDate, string raceCourse, int raceNo)
@@ -1528,12 +1727,28 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 raceNo = raceNo
             };
 
-            var raceNameMatch = Regex.Match(bodyText, @"(?:Race\s+\d+\s*(?:-\s*)?|第\s*\d+\s*場\s*(?:-\s*)?)(.+?)(?:\n|HK\$|\$|Prizemoney|獎金)", RegexOptions.IgnoreCase);
+            // Body text is whitespace-normalized, so regexes must terminate on
+            // labels/known values, never on newlines.
+            const string GoingValues =
+                "GOOD TO FIRM|GOOD TO YIELDING|YIELDING TO SOFT|WET SLOW|WET FAST|GOOD|YIELDING|SOFT|HEAVY|FAST";
+            var raceNameMatch = Regex.Match(bodyText,
+                $@"(?:Going|場地狀況)\s*:\s*(?:{GoingValues})\s+(.+?)\s+(?:Course|賽道)\s*:",
+                RegexOptions.IgnoreCase);
+            if (!raceNameMatch.Success)
+            {
+                raceNameMatch = Regex.Match(bodyText,
+                    @"(?:Race\s+\d+\s*(?:-\s*)?|第\s*\d+\s*場\s*(?:-\s*)?)(.+?)(?:HK\$|Prizemoney|獎金)",
+                    RegexOptions.IgnoreCase);
+            }
             result.raceName = raceNameMatch.Success
                 ? NormalizeText(raceNameMatch.Groups[1].Value)
                 : string.Empty;
 
-            var distanceMatch = Regex.Match(bodyText, @"(\d{3,4})\s*(?:M\b|米)");
+            var distanceMatch = Regex.Match(bodyText, @"Class\s*\S+\s*-\s*(\d{3,4})\s*(?:M\b|米)", RegexOptions.IgnoreCase);
+            if (!distanceMatch.Success)
+            {
+                distanceMatch = Regex.Match(bodyText, @"(\d{3,4})\s*(?:M\b|米)");
+            }
             result.distance = distanceMatch.Success ? distanceMatch.Groups[1].Value : string.Empty;
             var prizeMatch = Regex.Match(bodyText, @"(?:HK\$|HK\\\$)\s*([\d,]+)|(?:獎金\s*:?\s*)\$([\d,]+)");
             result.prizeMoney = prizeMatch.Success
@@ -1545,19 +1760,24 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             result.raceTime = raceStartMatch.Success
                 ? NormalizeText(raceStartMatch.Groups[1].Success ? raceStartMatch.Groups[1].Value : raceStartMatch.Groups[2].Value)
                 : string.Empty;
-            var sectionalMatch = Regex.Match(bodyText, @"(?:Sectional Time|分段時間)\s*:?\s*([\d.\s]+)");
+            var sectionalMatch = Regex.Match(bodyText,
+                @"(?:Sectional Time|分段時間)\s*:?\s*((?:\d{1,2}:\d{2}\.\d{2}|\d{1,2}\.\d{2})(?:\s+(?:\d{1,2}:\d{2}\.\d{2}|\d{1,2}\.\d{2}))*)");
             result.sectionalTime = sectionalMatch.Success ? NormalizeText(sectionalMatch.Groups[1].Value) : string.Empty;
-            var goingMatch = Regex.Match(bodyText, @"(?:Going\s*:\s*|場地狀況\s*:\s*)([^ |]+)", RegexOptions.IgnoreCase);
+            var goingMatch = Regex.Match(bodyText,
+                $@"(?:Going|場地狀況)\s*:\s*({GoingValues})", RegexOptions.IgnoreCase);
             result.going = goingMatch.Success ? NormalizeText(goingMatch.Groups[1].Value) : string.Empty;
             var raceClassMatch = Regex.Match(bodyText, @"(?:Class\s*([^\s]+)|第([一二三四五六]+班))", RegexOptions.IgnoreCase);
             result.raceClass = raceClassMatch.Success
                 ? NormalizeText(raceClassMatch.Groups[1].Success ? raceClassMatch.Groups[1].Value : raceClassMatch.Groups[2].Value)
                 : string.Empty;
-            var courseTypeMatch = Regex.Match(bodyText, @"(?:Course|賽道)\s*:?\s*([^|]+)", RegexOptions.IgnoreCase);
+            var courseTypeMatch = Regex.Match(bodyText,
+                @"(?:Course|賽道)\s*:\s*(.+?)(?=\s+HK\$|\s+Time\s*:|\s+Sectional|\s*$)",
+                RegexOptions.IgnoreCase);
             result.raceCourseType = courseTypeMatch.Success ? NormalizeText(courseTypeMatch.Groups[1].Value) : string.Empty;
 
             foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
             {
+                var headers = FindHeaderRow(table);
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                 {
                     var cells = DirectCells(row);
@@ -1566,7 +1786,6 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                         continue;
                     }
 
-                    var headers = MapHeaders(row);
                     var placingText = Cell(cells, headers, "placing", 0);
                     if (!int.TryParse(Regex.Match(placingText, @"\d+")?.Value, out var placing))
                     {
@@ -1602,34 +1821,54 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                         actualWeight = ParseInt(Cell(cells, headers, "actualWeight", 5)),
                         horseWeight = ParseInt(Cell(cells, headers, "horseWeightDeclare", 6)),
                         draw = ParseInt(Cell(cells, headers, "draw", 7)),
-                        lengthBehind = Cell(cells, headers, "lengthBehind", 9),
-                        runningPosition = Cell(cells, headers, "runningPosition", 10),
-                        finishTime = Cell(cells, headers, "finishTime", 11),
-                        winOdds = ParseDouble(Cell(cells, headers, "winOdds", 12))
+                        lengthBehind = Cell(cells, headers, "lengthBehind", 8),
+                        runningPosition = Cell(cells, headers, "runningPosition", 9),
+                        finishTime = Cell(cells, headers, "finishTime", 10),
+                        winOdds = ParseDouble(Cell(cells, headers, "winOdds", 11))
                     });
                 }
 
                 var tableText = NormalizeText(table.InnerText);
-                if (tableText.Contains("Payout", StringComparison.OrdinalIgnoreCase) ||
-                    tableText.Contains("派彩", StringComparison.Ordinal))
+                var isPayoutTable = tableText.Contains("Winning Combination", StringComparison.OrdinalIgnoreCase) ||
+                                    tableText.Contains("派彩", StringComparison.Ordinal);
+                if (isPayoutTable)
                 {
                     foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                     {
                         var cells = DirectCells(row);
-                        if (cells.Length == 3)
+                        if (cells.Length != 3)
                         {
-                            result.payouts.Add(new RaceResultPayout
-                            {
-                                poolName = Text(cells[0]),
-                                winningCombination = Text(cells[1]),
-                                payout = Text(cells[2])
-                            });
+                            continue;
                         }
+
+                        var poolName = Text(cells[0]);
+                        var payout = Text(cells[2]);
+                        // Skip the "Dividend" title row and the column header row;
+                        // a real payout row ends in a numeric dividend.
+                        if (poolName.Equals("Pool", StringComparison.OrdinalIgnoreCase) ||
+                            poolName.Equals("Dividend", StringComparison.OrdinalIgnoreCase) ||
+                            !Regex.IsMatch(payout, @"^[\d,]+(\.\d+)?$"))
+                        {
+                            continue;
+                        }
+
+                        result.payouts.Add(new RaceResultPayout
+                        {
+                            poolName = poolName,
+                            winningCombination = Text(cells[1]),
+                            payout = payout
+                        });
                     }
                 }
 
-                if (tableText.Contains("Racecourse", StringComparison.OrdinalIgnoreCase) ||
-                    tableText.Contains("競賽事件", StringComparison.Ordinal))
+                // Incident table is identified by its header row ("Pla. Horse No.
+                // Horse Incident"), not by any mention of incidents in body text.
+                var isIncidentTable = (table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
+                    .Cast<HtmlNode>()
+                    .Any(row => DirectCells(row).Any(cell =>
+                        Text(cell).Equals("Incident", StringComparison.OrdinalIgnoreCase) ||
+                        Text(cell).Equals("競賽事件", StringComparison.Ordinal)));
+                if (isIncidentTable)
                 {
                     foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                     {
@@ -1666,6 +1905,10 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 .Select(group => group.First())
                 .OrderBy(entry => entry.placing)
                 .ToList();
+            result.payouts = DedupeBy(result.payouts,
+                payout => $"{payout.poolName}|{payout.winningCombination}|{payout.payout}");
+            result.incidents = DedupeBy(result.incidents,
+                incident => $"{incident.placing}|{incident.horseNo}|{incident.incident}");
 
             if (result.entries.Count == 0)
             {
@@ -1690,11 +1933,16 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
 
             var courseDescriptionMatch = Regex.Match(
                 bodyText,
-                @"Race Meeting:\s*(.+?)\s*(?:-\s*(?:Worked Back|Entries))?",
+                @"Race Meeting:\s*(.+?)\s*-\s*(?:Worked Back|Entries)\b",
                 RegexOptions.IgnoreCase);
             result.raceCourseDescription = courseDescriptionMatch.Success
                 ? NormalizeText(courseDescriptionMatch.Groups[1].Value)
-                : bodyText;
+                : course switch
+                {
+                    "ST" => "Sha Tin",
+                    "HV" => "Happy Valley",
+                    _ => course
+                };
 
             foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
             {
@@ -1895,15 +2143,15 @@ query rw_JockeysRides ($dates: [String!]) {
                 variables = new { dates = new[] { raceDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) } },
                 query = jockeyQuery
             });
-            if (graph.RootElement.TryGetProperty("data", out var graphData) &&
-                graphData.TryGetProperty("commonMeetings", out var meetings) &&
+            if (TryGetJsonProperty(graph.RootElement, "data", out var graphData) &&
+                TryGetJsonProperty(graphData, "commonMeetings", out var meetings) &&
                 meetings.ValueKind == JsonValueKind.Array)
             {
                 foreach (var meeting in meetings.EnumerateArray())
                 {
                     var venue = GetJsonString(meeting, "venueCode");
                     if (!venue.Equals(course, StringComparison.OrdinalIgnoreCase) ||
-                        !meeting.TryGetProperty("races", out var races) ||
+                        !TryGetJsonProperty(meeting, "races", out var races) ||
                         races.ValueKind != JsonValueKind.Array)
                     {
                         continue;
@@ -1918,12 +2166,12 @@ query rw_JockeysRides ($dates: [String!]) {
                             raceNo = raceNo,
                             raceClass = GetJsonString(race, "claCode"),
                             distance = GetJsonInt(race, "distance"),
-                            track = race.TryGetProperty("raceTrack", out var raceTrack)
+                            track = TryGetJsonProperty(race, "raceTrack", out var raceTrack)
                                 ? GetJsonString(raceTrack, "description_en")
                                 : string.Empty
                         });
 
-                        if (!race.TryGetProperty("runners", out var runners) ||
+                        if (!TryGetJsonProperty(race, "runners", out var runners) ||
                             runners.ValueKind != JsonValueKind.Array)
                         {
                             continue;
@@ -1931,10 +2179,10 @@ query rw_JockeysRides ($dates: [String!]) {
 
                         foreach (var runner in runners.EnumerateArray())
                         {
-                            var jockey = runner.TryGetProperty("jockey", out var jockeyElement)
+                            var jockey = TryGetJsonProperty(runner, "jockey", out var jockeyElement)
                                 ? jockeyElement
                                 : default;
-                            var horse = runner.TryGetProperty("horse", out var horseElement)
+                            var horse = TryGetJsonProperty(runner, "horse", out var horseElement)
                                 ? horseElement
                                 : default;
                             var jockeyId = GetJsonString(jockey, "code");
@@ -1963,14 +2211,14 @@ query rw_JockeysRides ($dates: [String!]) {
                         }
                     }
 
-                    if (graphData.TryGetProperty("jockeyStat", out var jockeyStats) &&
+                    if (TryGetJsonProperty(graphData, "jockeyStat", out var jockeyStats) &&
                         jockeyStats.ValueKind == JsonValueKind.Array)
                     {
                         foreach (var jockeyStat in jockeyStats.EnumerateArray())
                         {
                             var jockeyId = GetJsonString(jockeyStat, "code");
                             if (!rows.TryGetValue(jockeyId, out var row) ||
-                                !jockeyStat.TryGetProperty("ssnStat", out var stats) ||
+                                !TryGetJsonProperty(jockeyStat, "ssnStat", out var stats) ||
                                 stats.ValueKind != JsonValueKind.Array)
                             {
                                 continue;
@@ -2185,15 +2433,15 @@ query rw_TrainersEntries ($dates: [String!]) {
                 variables = new { dates = new[] { raceDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) } },
                 query = trainerQuery
             });
-            if (graph.RootElement.TryGetProperty("data", out var graphData) &&
-                graphData.TryGetProperty("commonMeetings", out var meetings) &&
+            if (TryGetJsonProperty(graph.RootElement, "data", out var graphData) &&
+                TryGetJsonProperty(graphData, "commonMeetings", out var meetings) &&
                 meetings.ValueKind == JsonValueKind.Array)
             {
                 foreach (var meeting in meetings.EnumerateArray())
                 {
                     var venue = GetJsonString(meeting, "venueCode");
                     if (!venue.Equals(course, StringComparison.OrdinalIgnoreCase) ||
-                        !meeting.TryGetProperty("races", out var races) ||
+                        !TryGetJsonProperty(meeting, "races", out var races) ||
                         races.ValueKind != JsonValueKind.Array)
                     {
                         continue;
@@ -2208,12 +2456,12 @@ query rw_TrainersEntries ($dates: [String!]) {
                             raceNo = raceNo,
                             raceClass = GetJsonString(race, "claCode"),
                             distance = GetJsonInt(race, "distance"),
-                            track = race.TryGetProperty("raceTrack", out var raceTrack)
+                            track = TryGetJsonProperty(race, "raceTrack", out var raceTrack)
                                 ? GetJsonString(raceTrack, "description_en")
                                 : string.Empty
                         });
 
-                        if (!race.TryGetProperty("runners", out var runners) ||
+                        if (!TryGetJsonProperty(race, "runners", out var runners) ||
                             runners.ValueKind != JsonValueKind.Array)
                         {
                             continue;
@@ -2221,10 +2469,10 @@ query rw_TrainersEntries ($dates: [String!]) {
 
                         foreach (var runner in runners.EnumerateArray())
                         {
-                            var trainer = runner.TryGetProperty("trainer", out var trainerElement)
+                            var trainer = TryGetJsonProperty(runner, "trainer", out var trainerElement)
                                 ? trainerElement
                                 : default;
-                            var horse = runner.TryGetProperty("horse", out var horseElement)
+                            var horse = TryGetJsonProperty(runner, "horse", out var horseElement)
                                 ? horseElement
                                 : default;
                             var trainerId = GetJsonString(trainer, "code");
@@ -2253,14 +2501,14 @@ query rw_TrainersEntries ($dates: [String!]) {
                         }
                     }
 
-                    if (graphData.TryGetProperty("trainerStat", out var trainerStats) &&
+                    if (TryGetJsonProperty(graphData, "trainerStat", out var trainerStats) &&
                         trainerStats.ValueKind == JsonValueKind.Array)
                     {
                         foreach (var trainerStat in trainerStats.EnumerateArray())
                         {
                             var trainerId = GetJsonString(trainerStat, "code");
                             if (!rows.TryGetValue(trainerId, out var row) ||
-                                !trainerStat.TryGetProperty("ssnStat", out var stats) ||
+                                !TryGetJsonProperty(trainerStat, "ssnStat", out var stats) ||
                                 stats.ValueKind != JsonValueKind.Array)
                             {
                                 continue;
@@ -3904,6 +4152,15 @@ query rw_TrainersEntries ($dates: [String!]) {
 
         public static async Task<List<ChallengePersonStatistics>> GetJockeyChallengeStatistics(DateTime? raceDate = null)
         {
+            // The HKJC challenge page only publishes current standings; it has no
+            // date parameter. Refuse past dates instead of silently returning
+            // current statistics labelled as that meeting's.
+            if (raceDate.HasValue && raceDate.Value.Date < DateTime.Today)
+            {
+                throw new HkjcNoInformationException(
+                    "HKJC challenge statistics are only available for the current meeting.");
+            }
+
             var url = $"{BaseUrl}/en-us/local/information/jkcstat";
             var document = await GetDocumentAsync(url);
             var result = new List<ChallengePersonStatistics>();
@@ -3950,6 +4207,15 @@ query rw_TrainersEntries ($dates: [String!]) {
 
         public static async Task<List<ChallengePersonStatistics>> GetTrainerChallengeStatistics(DateTime? raceDate = null)
         {
+            // The HKJC challenge page only publishes current standings; it has no
+            // date parameter. Refuse past dates instead of silently returning
+            // current statistics labelled as that meeting's.
+            if (raceDate.HasValue && raceDate.Value.Date < DateTime.Today)
+            {
+                throw new HkjcNoInformationException(
+                    "HKJC challenge statistics are only available for the current meeting.");
+            }
+
             var url = $"{BaseUrl}/en-us/local/information/tncstat";
             var document = await GetDocumentAsync(url);
             var result = new List<ChallengePersonStatistics>();
@@ -4157,7 +4423,30 @@ query sp4e_racing_pmPool($date:String$venueCode:String$oddsTypes:[OddsType]$race
                     response.StatusCode);
             }
 
-            using var document = JsonDocument.Parse(responseText);
+            JsonDocument document;
+            try
+            {
+                document = JsonDocument.Parse(responseText);
+            }
+            catch (JsonException exception)
+            {
+                throw new HttpRequestException(
+                    "HKJC odds GraphQL returned a non-JSON response.", exception, response.StatusCode);
+            }
+
+            using var documentScope = document;
+            if (TryGetJsonProperty(document.RootElement, "errors", out var oddsErrors) &&
+                oddsErrors.ValueKind == JsonValueKind.Array && oddsErrors.GetArrayLength() > 0 &&
+                (!TryGetJsonProperty(document.RootElement, "data", out var oddsData) ||
+                 oddsData.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined))
+            {
+                var messages = oddsErrors.EnumerateArray()
+                    .Select(error => GetJsonString(error, "message"))
+                    .Where(message => !string.IsNullOrWhiteSpace(message));
+                throw new HttpRequestException(
+                    $"HKJC odds GraphQL error: {string.Join("; ", messages)}");
+            }
+
             var result = new RaceOdds
             {
                 raceDate = raceDate,
@@ -4165,8 +4454,8 @@ query sp4e_racing_pmPool($date:String$venueCode:String$oddsTypes:[OddsType]$race
                 raceNo = raceNo
             };
 
-            if (!document.RootElement.TryGetProperty("data", out var data) ||
-                !data.TryGetProperty("raceMeetings", out var meetings) ||
+            if (!TryGetJsonProperty(document.RootElement, "data", out var data) ||
+                !TryGetJsonProperty(data, "raceMeetings", out var meetings) ||
                 meetings.ValueKind != JsonValueKind.Array)
             {
                 throw new HkjcNoInformationException("HKJC returned no race odds meeting.");
@@ -4174,7 +4463,7 @@ query sp4e_racing_pmPool($date:String$venueCode:String$oddsTypes:[OddsType]$race
 
             foreach (var meeting in meetings.EnumerateArray())
             {
-                if (!meeting.TryGetProperty("pmPools", out var pools) ||
+                if (!TryGetJsonProperty(meeting, "pmPools", out var pools) ||
                     pools.ValueKind != JsonValueKind.Array)
                 {
                     continue;
@@ -4193,19 +4482,19 @@ query sp4e_racing_pmPool($date:String$venueCode:String$oddsTypes:[OddsType]$race
                         minTicketCost = ParseDouble(GetJsonString(pool, "minTicketCost"))
                     };
 
-                    if (pool.TryGetProperty("oddsNodes", out var oddsNodes) &&
+                    if (TryGetJsonProperty(pool, "oddsNodes", out var oddsNodes) &&
                         oddsNodes.ValueKind == JsonValueKind.Array)
                     {
                         foreach (var oddsNode in oddsNodes.EnumerateArray())
                         {
-                            var banker = oddsNode.TryGetProperty("bankerOdds", out var bankerElement)
+                            var banker = TryGetJsonProperty(oddsNode, "bankerOdds", out var bankerElement)
                                 ? bankerElement
                                 : default;
                             oddsPool.odds.Add(new RaceOddsNode
                             {
                                 combination = GetJsonString(oddsNode, "combString"),
                                 oddsValue = GetJsonString(oddsNode, "oddsValue"),
-                                hotFavourite = oddsNode.TryGetProperty("hotFavourite", out var hot) &&
+                                hotFavourite = TryGetJsonProperty(oddsNode, "hotFavourite", out var hot) &&
                                                hot.ValueKind == JsonValueKind.True,
                                 oddsDropValue = GetJsonString(oddsNode, "oddsDropValue"),
                                 bankerCombination = GetJsonString(banker, "combString"),
