@@ -8,4 +8,8 @@
     <ProjectReference Include="..\JCDataExtractor.Models\JCDataExtractor.Models.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="JCDataExtractor.ServicesTests" />
+  </ItemGroup>
+
 </Project>

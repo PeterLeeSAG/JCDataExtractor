@@ -21,7 +21,11 @@ trackwork, veterinary records, exceptional factors, form line, race
 report, barrier trials, fixture, favourite/challenge statistics and
 latest-horse updates. Datasets HKJC has not published yet are listed
 under `missingData` instead of failing the run. Without `--date`, it
-searches forward for the next published race meeting.
+searches forward for the next published race meeting. Arguments are
+strict (`--date yyyy-MM-dd`, `--course ST|HV`, `--output <path>`,
+`--help`); unknown options or invalid values are errors. Exit codes:
+`0` complete snapshot, `2` partial snapshot written (`missingData`
+non-empty), `1` failure/no race cards, `64` bad arguments.
 
 ## Projects
 

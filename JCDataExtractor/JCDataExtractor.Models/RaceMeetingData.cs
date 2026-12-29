@@ -182,7 +182,7 @@ namespace JCDataExtractor.Models
         public int distance { get; set; }
         public int daysSinceLastRun { get; set; }
         public string newTrainer { get; set; } = string.Empty;
-        public DateTime returnedFromConghuaDate { get; set; }
+        public DateTime? returnedFromConghuaDate { get; set; }
     }
 
     public class FormLineReport
@@ -319,9 +319,9 @@ namespace JCDataExtractor.Models
         public int wins { get; set; }
         public int favouriteCount { get; set; }
         public int favouriteWins { get; set; }
-        public int favouriteWinPercent { get; set; }
+        public double favouriteWinPercent { get; set; }
         public int favouritePlacings { get; set; }
-        public int favouritePlacePercent { get; set; }
+        public double favouritePlacePercent { get; set; }
     }
 
     public class HorseLatestUpdate
