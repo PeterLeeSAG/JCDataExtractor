@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -15,7 +15,7 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// Race LINK
         /// </summary>
-        public string raceURL { get; set; }
+        public string raceURL { get; set; } = string.Empty;
         //private string _raceURL;
         //public string raceURL 
         //{ 
@@ -29,11 +29,11 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// 名次
         /// </summary>
-        public string placing { get; set; }
+        public string placing { get; set; } = string.Empty;
         /// <summary>
         /// 跑道/賽道
         /// </summary>
-        public string trackCourse { get; set; }
+        public string trackCourse { get; set; } = string.Empty;
         /// <summary>
         /// 途程
         /// </summary>
@@ -41,15 +41,15 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// 賽事班次
         /// </summary>
-        public string raceClass { get; set; }
+        public string raceClass { get; set; } = string.Empty;
         /// <summary>
         /// 場地狀況
         /// </summary>
-        public string going { get; set; }
+        public string going { get; set; } = string.Empty;
         /// <summary>
         /// 馬名					 
         /// </summary>
-        public string horse { get; set; }
+        public string horse { get; set; } = string.Empty;
         /// <summary>
         /// 檔位
         /// </summary>
@@ -61,11 +61,11 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// 練馬師
         /// </summary>
-        public string trainer { get; set; }
+        public string trainer { get; set; } = string.Empty;
         /// <summary>
         /// 配備
         /// </summary>
-        public string gear { get; set; }
+        public string gear { get; set; } = string.Empty;
         /// <summary>
         /// 馬匹體重
         /// </summary>

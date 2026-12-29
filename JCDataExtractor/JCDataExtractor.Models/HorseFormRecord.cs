@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -15,22 +15,22 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// Race LINK
         /// </summary>
-        public string raceURL { get; set; }
+        public string raceURL { get; set; } = string.Empty;
 
         /// <summary>
         /// 名次
         /// </summary>
-        public string placing { get; set; }
+        public string placing { get; set; } = string.Empty;
         
         /// <summary>
         /// 日期
         /// </summary>
-        public string raceDate { get; set; }
+        public string raceDate { get; set; } = string.Empty;
         
         /// <summary>
         /// 馬場/跑道/賽道
         /// </summary>
-        public string trackCourse { get; set; }
+        public string trackCourse { get; set; } = string.Empty;
         
         /// <summary>
         /// 途程
@@ -40,12 +40,12 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// 場地狀況
         /// </summary>
-        public string going { get; set; }
+        public string going { get; set; } = string.Empty;
 
         /// <summary>
         /// 賽事班次
         /// </summary>
-        public string raceClass { get; set; }
+        public string raceClass { get; set; } = string.Empty;
 
         /// <summary>
         /// 檔位
@@ -60,17 +60,17 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// 練馬師
         /// </summary>
-        public string trainer { get; set; }
+        public string trainer { get; set; } = string.Empty;
         
         /// <summary>
         /// 騎師					 
         /// </summary>
-        public string jockey { get; set; }    
+        public string jockey { get; set; } = string.Empty;    
         
         /// <summary>
         /// 頭馬距離
         /// </summary>
-        public string LBW { get; set; }
+        public string LBW { get; set; } = string.Empty;
         
         /// <summary>
         /// 獨贏賠率
@@ -85,12 +85,12 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// 沿途走位
         /// </summary>
-        public string runningPosition { get; set; }
+        public string runningPosition { get; set; } = string.Empty;
         
         /// <summary>
         /// 完成時間
         /// </summary>
-        public string finishTime { get; set; }
+        public string finishTime { get; set; } = string.Empty;
 
         /// <summary>
         /// 馬匹體重
@@ -100,11 +100,11 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// 配備
         /// </summary>
-        public string gear { get; set; }
-        public string season { get; set; }
-        public string raceCourse { get; set; }
+        public string gear { get; set; } = string.Empty;
+        public string season { get; set; } = string.Empty;
+        public string raceCourse { get; set; } = string.Empty;
         public int raceNo { get; set; }
-        public string videoUrl { get; set; }
+        public string videoUrl { get; set; } = string.Empty;
 
 
         public RaceInfo GetRaceInfo()
@@ -121,92 +121,92 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// Race LINK
         /// </summary>
-        public string raceURL { get; set; }
+        public string raceURL { get; set; } = string.Empty;
 
         /// <summary>
         /// 名次
         /// </summary>
-        public string placing { get; set; }
+        public string placing { get; set; } = string.Empty;
 
         /// <summary>
         /// 日期
         /// </summary>
-        public string raceDate { get; set; }
+        public string raceDate { get; set; } = string.Empty;
 
         /// <summary>
         /// 馬場/跑道/賽道
         /// </summary>
-        public string trackCourse { get; set; }
+        public string trackCourse { get; set; } = string.Empty;
 
         /// <summary>
         /// 途程
         /// </summary>
-        public string distance { get; set; }
+        public string distance { get; set; } = string.Empty;
 
         /// <summary>
         /// 場地狀況
         /// </summary>
-        public string going { get; set; }
+        public string going { get; set; } = string.Empty;
 
         /// <summary>
         /// 賽事班次
         /// </summary>
-        public string raceClass { get; set; }
+        public string raceClass { get; set; } = string.Empty;
 
         /// <summary>
         /// 檔位
         /// </summary>
-        public string draw { get; set; }
+        public string draw { get; set; } = string.Empty;
 
         /// <summary>
         /// 評分
         /// </summary>
-        public string rtg { get; set; }
+        public string rtg { get; set; } = string.Empty;
 
         /// <summary>
         /// 練馬師
         /// </summary>
-        public string trainer { get; set; }
+        public string trainer { get; set; } = string.Empty;
 
         /// <summary>
         /// 騎師					 
         /// </summary>
-        public string jockey { get; set; }
+        public string jockey { get; set; } = string.Empty;
 
         /// <summary>
         /// 頭馬距離
         /// </summary>
-        public string LBW { get; set; }
+        public string LBW { get; set; } = string.Empty;
 
         /// <summary>
         /// 獨贏賠率
         /// </summary>
-        public string winOdds { get; set; }
+        public string winOdds { get; set; } = string.Empty;
 
         /// <summary>
         /// 實際負磅
         /// </summary>
-        public string actualWeight { get; set; }
+        public string actualWeight { get; set; } = string.Empty;
 
         /// <summary>
         /// 沿途走位
         /// </summary>
-        public string runningPosition { get; set; }
+        public string runningPosition { get; set; } = string.Empty;
 
         /// <summary>
         /// 完成時間
         /// </summary>
-        public string finishTime { get; set; }
+        public string finishTime { get; set; } = string.Empty;
 
         /// <summary>
         /// 馬匹體重
         /// </summary>
-        public string bodyWeight { get; set; }
+        public string bodyWeight { get; set; } = string.Empty;
 
         /// <summary>
         /// 配備
         /// </summary>
-        public string gear { get; set; }
+        public string gear { get; set; } = string.Empty;
 
         public RaceInfo GetRaceInfo()
         {

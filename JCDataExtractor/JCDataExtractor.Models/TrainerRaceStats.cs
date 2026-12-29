@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -26,8 +26,8 @@ namespace JCDataExtractor.Models
     /// </summary>
     public class TrainerRaceRow
     {
-        public string trainerName  { get; set; }
-        public string trainerId  { get; set; }
+        public string trainerName  { get; set; } = string.Empty;
+        public string trainerId  { get; set; } = string.Empty;
         public int    count1st  { get; set; }
         public int    count2nd  { get; set; }
         public int    count3rd  { get; set; }

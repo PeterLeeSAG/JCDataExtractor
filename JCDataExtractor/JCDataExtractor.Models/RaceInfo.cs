@@ -1,4 +1,4 @@
-﻿namespace JCDataExtractor.Models
+namespace JCDataExtractor.Models
 {
     public class RaceInfo
     {
@@ -45,7 +45,7 @@
         }
 
         public DateTime date { get; set; }
-        public string course { get; set; }
+        public string course { get; set; } = string.Empty;
         public int raceNo { get; set; }
     }
 }
