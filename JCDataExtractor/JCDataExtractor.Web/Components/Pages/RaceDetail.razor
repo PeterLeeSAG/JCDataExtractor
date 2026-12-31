@@ -39,14 +39,14 @@ else
             {
                 <tr>
                     <td>@entry.horseNo</td>
-                    <td>@entry.horseName</td>
+                    <td>@if (string.IsNullOrWhiteSpace(entry.horseId)) { @entry.horseName } else { <a href="horses/@entry.horseId">@entry.horseName</a> }</td>
                     <td>@entry.brandNo</td>
                     <td class="num">@entry.takeWeight</td>
                     <td>@(string.IsNullOrWhiteSpace(entry.jockey)
                         ? (MarkupString)"<span class=\"badge warn\">no jockey</span>"
                         : (MarkupString)entry.jockey)</td>
                     <td class="num">@entry.draw</td>
-                    <td>@entry.trainer</td>
+                    <td>@if (string.IsNullOrWhiteSpace(entry.trainerId)) { @entry.trainer } else { <a href="trainers/@entry.trainerId">@entry.trainer</a> }</td>
                     <td class="num">@entry.intlRating</td>
                     <td class="num">@entry.rating</td>
                     <td class="num">@entry.age</td>
@@ -81,7 +81,7 @@ else
                 @foreach (var entry in _result.entries.OrderBy(e => e.placing))
                 {
                     <tr>
-                        <td>@entry.placing</td><td>@entry.horseNo</td><td>@entry.horseName</td>
+                        <td>@entry.placing</td><td>@entry.horseNo</td><td>@if (string.IsNullOrWhiteSpace(entry.horseId)) { @entry.horseName } else { <a href="horses/@entry.horseId">@entry.horseName</a> }</td>
                         <td>@entry.jockey</td><td>@entry.trainer</td>
                         <td class="num">@entry.actualWeight</td><td class="num">@entry.draw</td>
                         <td>@entry.lengthBehind</td><td>@entry.runningPosition</td>

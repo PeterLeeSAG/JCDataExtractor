@@ -8,6 +8,8 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
 builder.Services.AddSingleton<MeetingImportService>();
+builder.Services.AddSingleton<ProfileService>();
+builder.Services.AddSingleton<EntityIndex>();
 var snapshotDirectory = builder.Configuration["SnapshotDirectory"]
     ?? Path.Combine(builder.Environment.ContentRootPath, "data", "snapshots");
 if (!Path.IsPathRooted(snapshotDirectory))

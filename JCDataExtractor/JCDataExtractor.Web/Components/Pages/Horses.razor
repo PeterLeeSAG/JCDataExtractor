@@ -1,0 +1,55 @@
+@page "/horses"
+@rendermode InteractiveServer
+@inject EntityIndex Index
+@inject NavigationManager Navigation
+
+<PageTitle>Horses · JCDataExtractor</PageTitle>
+<h1>Horses</h1>
+<p class="sub">From imported meetings — open a horse to see its appearances, then refresh its full profile from HKJC.</p>
+
+<div class="row">
+    <input type="search" placeholder="Search name / brand / trainer…" style="min-width:260px"
+           @bind="_search" @bind:event="oninput" />
+    <span class="grow"></span><small>@Filtered.Count() horses</small>
+</div>
+<br />
+
+@if (_horses == null)
+{
+    <p>Loading…</p>
+}
+else if (_horses.Count == 0)
+{
+    <p>No horses yet — <a href="import">import a meeting</a> first.</p>
+}
+else
+{
+    <div class="scroll"><table>
+        <thead><tr><th>Horse</th><th>Brand</th><th>Trainer</th><th class="num">Appearances</th>
+            <th class="num">Wins</th><th class="num">Last rating</th><th>Last seen</th></tr></thead>
+        <tbody>
+        @foreach (var horse in Filtered)
+        {
+            <tr class="clickable" @onclick="() => Open(horse.Id)">
+                <td>@horse.Name</td><td>@horse.BrandNo</td><td>@horse.Trainer</td>
+                <td class="num">@horse.Appearances</td><td class="num">@horse.Wins</td>
+                <td class="num">@horse.LastRating</td><td>@horse.LastSeen.ToString("d MMM yyyy")</td>
+            </tr>
+        }
+        </tbody>
+    </table></div>
+}
+
+@code {
+    private IReadOnlyList<HorseSummary>? _horses;
+    private string _search = string.Empty;
+
+    private IEnumerable<HorseSummary> Filtered => (_horses ?? Array.Empty<HorseSummary>())
+        .Where(h => _search == string.Empty ||
+                    $"{h.Name} {h.BrandNo} {h.Trainer} {h.Id}"
+                        .Contains(_search, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync() => _horses = await Index.HorsesAsync();
+
+    private void Open(string id) => Navigation.NavigateTo($"horses/{Uri.EscapeDataString(id)}");
+}
