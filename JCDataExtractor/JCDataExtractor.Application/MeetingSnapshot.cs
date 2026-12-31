@@ -43,8 +43,25 @@ namespace JCDataExtractor.Application
     }
 
     /// <summary>Options for an import run.</summary>
+    public enum ImportProfile
+    {
+        /// <summary>All datasets (normal import).</summary>
+        Full,
+
+        /// <summary>
+        /// Race cards + results only, for historical ML backfill: about
+        /// 11 batches per meeting instead of ~37, so far less HKJC traffic.
+        /// </summary>
+        Lean
+    }
+
     public class ImportOptions
     {
+        public ImportProfile Profile { get; set; } = ImportProfile.Full;
+
+        /// <summary>Random +/- jitter added to the stopper pause.</summary>
+        public TimeSpan BatchDelayJitter { get; set; } = TimeSpan.Zero;
+
         /// <summary>
         /// Stopper (pause) applied after each dataset batch fetched from the
         /// HKJC website, so an import does not fire requests back-to-back.
@@ -56,6 +73,12 @@ namespace JCDataExtractor.Application
 
         internal void Validate()
         {
+            if (BatchDelayJitter < TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(BatchDelayJitter), BatchDelayJitter, "Jitter cannot be negative.");
+            }
+
             if (BatchDelay < TimeSpan.Zero)
             {
                 throw new ArgumentOutOfRangeException(

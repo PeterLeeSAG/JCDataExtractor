@@ -63,9 +63,17 @@ namespace JCDataExtractor.Application
                     // Stopper: pause after each batch so requests to the
                     // HKJC website are never fired back-to-back. The pause
                     // is cancellation-aware, so Stop interrupts it at once.
-                    if (options.BatchDelay > TimeSpan.Zero)
+                    var pause = options.BatchDelay;
+                    if (options.BatchDelayJitter > TimeSpan.Zero)
                     {
-                        await Task.Delay(options.BatchDelay, cancellationToken);
+                        pause += TimeSpan.FromMilliseconds(
+                            (Random.Shared.NextDouble() * 2 - 1) *
+                            options.BatchDelayJitter.TotalMilliseconds);
+                    }
+
+                    if (pause > TimeSpan.Zero)
+                    {
+                        await Task.Delay(pause, cancellationToken);
                     }
                 }
             }
@@ -73,7 +81,14 @@ namespace JCDataExtractor.Application
             snapshot.Cards = await TryFetch("race cards",
                 () => WebDataService.GetRaceCardsForMeeting(raceDate, course)) ?? snapshot.Cards;
 
-            if (!snapshot.IsPastMeeting)
+            var lean = options.Profile == ImportProfile.Lean;
+            if (lean)
+            {
+                snapshot.MissingData.Add(
+                    "lean backfill profile: only race cards and results imported");
+            }
+
+            if (!lean && !snapshot.IsPastMeeting)
             {
                 snapshot.JockeyRanking = await TryFetch("jockey ranking",
                     () => WebDataService.GetJockeyRankingTable("Current")) ?? snapshot.JockeyRanking;
@@ -83,6 +98,8 @@ namespace JCDataExtractor.Application
                     () => WebDataService.GetDrawStatsList()) ?? snapshot.DrawStats;
             }
 
+            if (!lean)
+            {
             snapshot.RaceEntries = await TryFetch("race entries",
                 () => WebDataService.GetRaceEntryMeeting(raceDate, course));
             snapshot.JockeyRideSchedule = await TryFetch("jockey rides",
@@ -100,7 +117,7 @@ namespace JCDataExtractor.Application
             snapshot.RaceFixture = await TryFetch("fixture",
                 () => WebDataService.GetRaceFixture(raceDate.Year, raceDate.Month));
 
-            if (!snapshot.IsPastMeeting)
+            if (!lean && !snapshot.IsPastMeeting)
             {
                 snapshot.BarrierTrialMeeting = await TryFetch("barrier trials",
                     () => WebDataService.GetBarrierTrialMeeting());
@@ -121,8 +138,9 @@ namespace JCDataExtractor.Application
             snapshot.DeclaredStarterVeterinaryRecords = await TryFetch(
                 "declared starter veterinary records",
                 () => WebDataService.GetDeclaredStarterVeterinaryRecords(raceDate, course));
+            }
 
-            foreach (var card in snapshot.Cards)
+            foreach (var card in lean ? Enumerable.Empty<JCDataExtractor.Models.RaceCard>() : snapshot.Cards)
             {
                 var odds = await TryFetch($"race {card.raceNo} odds",
                     () => WebDataService.GetRaceOdds(raceDate, course, card.raceNo));
@@ -144,8 +162,11 @@ namespace JCDataExtractor.Application
                     }
                 }
 
-                snapshot.RaceReportFull = await TryFetch("race report",
-                    () => WebDataService.GetRaceReportFull(raceDate, course));
+                if (!lean)
+                {
+                    snapshot.RaceReportFull = await TryFetch("race report",
+                        () => WebDataService.GetRaceReportFull(raceDate, course));
+                }
             }
 
             return snapshot;
@@ -181,9 +202,17 @@ namespace JCDataExtractor.Application
                     }
 
                     // Stopper between probe batches, same as the import.
-                    if (options.BatchDelay > TimeSpan.Zero)
+                    var pause = options.BatchDelay;
+                    if (options.BatchDelayJitter > TimeSpan.Zero)
                     {
-                        await Task.Delay(options.BatchDelay, cancellationToken);
+                        pause += TimeSpan.FromMilliseconds(
+                            (Random.Shared.NextDouble() * 2 - 1) *
+                            options.BatchDelayJitter.TotalMilliseconds);
+                    }
+
+                    if (pause > TimeSpan.Zero)
+                    {
+                        await Task.Delay(pause, cancellationToken);
                     }
                 }
             }
