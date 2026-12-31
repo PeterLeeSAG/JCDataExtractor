@@ -1,0 +1,105 @@
+using JCDataExtractor.Application;
+using JCDataExtractor.Models;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace JCDataExtractor.Services.Tests
+{
+    /// <summary>Offline tests for the Phase 1 UI foundation (store + validator).</summary>
+    [TestClass()]
+    public class ApplicationTests
+    {
+        private static MeetingSnapshot SampleSnapshot() => new()
+        {
+            CapturedAt = new DateTimeOffset(2026, 12, 31, 9, 15, 0, TimeSpan.FromHours(8)),
+            RaceDate = new DateTime(2026, 12, 31),
+            RaceCourse = "HV",
+            Cards = new List<RaceCard>
+            {
+                new()
+                {
+                    raceNo = 5,
+                    raceName = "Test Handicap",
+                    RaceCardEntries = new List<RaceCardEntry>
+                    {
+                        new() { horseNo = 1, horseName = "ALPHA", horseId = "H1",
+                                jockey = "Z Purton", trainer = "A S Cruz", rating = "82" },
+                        new() { horseNo = 2, horseName = "BETA", horseId = "H2",
+                                jockey = "", trainer = "D J Hall", rating = "0" }
+                    }
+                }
+            },
+            MissingData = new List<string> { "race 9 odds: not published" }
+        };
+
+        [TestMethod()]
+        public async Task JsonSnapshotStoreRoundTrips()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new JsonSnapshotStore(directory);
+                var id = await store.SaveAsync(SampleSnapshot());
+
+                var runs = await store.ListAsync();
+                Assert.AreEqual(1, runs.Count);
+                Assert.AreEqual("Partial", runs[0].Status);
+                Assert.AreEqual(2, runs[0].EntryCount);
+
+                var loaded = await store.LoadAsync(id);
+                Assert.IsNotNull(loaded);
+                Assert.AreEqual("ALPHA", loaded.Cards[0].RaceCardEntries[0].horseName);
+                Assert.AreEqual(1, loaded.MissingData.Count);
+            }
+            finally
+            {
+                if (Directory.Exists(directory))
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+            }
+        }
+
+        [TestMethod()]
+        public async Task JsonSnapshotStoreRejectsPathLikeIds()
+        {
+            var store = new JsonSnapshotStore(Path.GetTempPath());
+            Assert.IsNull(await store.LoadAsync("../secret"));
+            Assert.IsNull(await store.LoadAsync("a/b"));
+        }
+
+        [TestMethod()]
+        public void ValidatorFlagsMissingJockeyAndZeroRating()
+        {
+            var issues = SnapshotValidator.Validate(SampleSnapshot());
+            Assert.IsTrue(issues.Any(i => i.Rule == "Entry without jockey"));
+            Assert.IsTrue(issues.Any(i => i.Rule == "Rating missing/zero"));
+            Assert.IsFalse(issues.Any(i => i.Rule == "Duplicate entry"));
+        }
+
+        [TestMethod()]
+        public void ImportOptionsDefaultStopperIs500Ms()
+        {
+            Assert.AreEqual(TimeSpan.FromMilliseconds(500), ImportOptions.Default.BatchDelay);
+        }
+
+        [TestMethod()]
+        public async Task ImportRejectsNegativeBatchDelay()
+        {
+            var service = new MeetingImportService();
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                service.ImportAsync(DateTime.Today, "HV",
+                    options: new ImportOptions { BatchDelay = TimeSpan.FromMilliseconds(-1) }));
+        }
+
+        [TestMethod()]
+        public void SnapshotStatusReflectsMissingData()
+        {
+            var snapshot = SampleSnapshot();
+            Assert.AreEqual("Partial", snapshot.Status);
+            snapshot.MissingData.Clear();
+            Assert.AreEqual("Complete", snapshot.Status);
+            snapshot.Cards.Clear();
+            Assert.AreEqual("Failed", snapshot.Status);
+        }
+    }
+}

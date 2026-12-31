@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\JCDataExtractor.Models\JCDataExtractor.Models.csproj" />
+    <ProjectReference Include="..\JCDataExtractor.Services\JCDataExtractor.Services.csproj" />
+  </ItemGroup>
+
+</Project>

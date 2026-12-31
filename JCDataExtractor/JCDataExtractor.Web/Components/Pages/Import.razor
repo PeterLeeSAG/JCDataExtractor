@@ -1,0 +1,159 @@
+@page "/import"
+@rendermode InteractiveServer
+@inject MeetingImportService ImportService
+@inject ISnapshotStore Store
+@inject NavigationManager Navigation
+
+<PageTitle>Import · JCDataExtractor</PageTitle>
+<h1>Import</h1>
+<p class="sub">Same pipeline as the CLI snapshot, with per-dataset progress and history.</p>
+
+<div class="card">
+    <div class="row">
+        <label>Date <input type="date" @bind="_date" /></label>
+        <label>Course
+            <select @bind="_course">
+                <option value="ST">ST — Sha Tin</option>
+                <option value="HV">HV — Happy Valley</option>
+            </select>
+        </label>
+        <label>Stopper between batches
+            <input type="number" min="0" step="100" style="width:90px" @bind="_batchDelayMs" /> ms
+        </label>
+        <span class="grow"></span>
+        <button class="btn" disabled="@_running" @onclick="RunImportAsync">
+            @(_running ? "Importing…" : "▶ Run import")
+        </button>
+        <button class="btn ghost" disabled="@(!_running)" @onclick="StopImport">■ Stop</button>
+    </div>
+    @if (_date.Date < DateTime.Today)
+    {
+        <div class="note">Past meeting: current-only datasets (rankings, draw, favourite/challenge
+            statistics, barrier trials, latest updates) are skipped and recorded in
+            <b>missingData</b> — never mislabelled as this meeting's data.</div>
+    }
+    @if (_progress.Count > 0)
+    {
+        <h2>@(_running ? "Importing" : "Import finished") @_date.ToString("d MMM yyyy") · @_course</h2>
+        <ul class="check">
+            @foreach (var step in _progress)
+            {
+                <li>@(step.Succeeded ? "✅" : "⚠️") @step.Dataset
+                    @if (!step.Succeeded)
+                    {
+                        <small>— @step.Detail</small>
+                    }
+                </li>
+            }
+        </ul>
+    }
+    @if (_savedId != null)
+    {
+        <div class="note"><b>@_savedStatus snapshot saved.</b>
+            <a href="meetings/@_savedId">Review imported data →</a></div>
+    }
+    @if (_error != null)
+    {
+        <div class="note"><b>Import failed:</b> @_error</div>
+    }
+</div>
+
+<h2>Import history</h2>
+@if (_runs == null)
+{
+    <p>Loading…</p>
+}
+else if (_runs.Count == 0)
+{
+    <p>No imports yet.</p>
+}
+else
+{
+    <div class="scroll"><table>
+        <thead><tr><th>Meeting</th><th>Status</th><th class="num">Races</th><th class="num">Entries</th>
+            <th class="num">Results</th><th class="num">Odds</th><th class="num">Missing</th><th>Captured</th><th></th></tr></thead>
+        <tbody>
+        @foreach (var run in _runs)
+        {
+            <tr>
+                <td>@run.RaceDate.ToString("d MMM yyyy") @run.RaceCourse</td>
+                <td><span class="badge @run.Status">@run.Status</span></td>
+                <td class="num">@run.RaceCount</td>
+                <td class="num">@run.EntryCount</td>
+                <td class="num">@run.ResultCount</td>
+                <td class="num">@run.OddsCount</td>
+                <td class="num">@run.MissingCount</td>
+                <td>@run.CapturedAt.ToString("d MMM HH:mm")</td>
+                <td><a href="meetings/@run.Id">Review data</a></td>
+            </tr>
+        }
+        </tbody>
+    </table></div>
+}
+
+@code {
+    private DateTime _date = DateTime.Today;
+    private string _course = "HV";
+    private bool _running;
+    private int _batchDelayMs = 500;
+    private CancellationTokenSource? _stopSource;
+    private string? _savedId;
+    private string? _savedStatus;
+    private string? _error;
+    private readonly List<ImportProgress> _progress = new();
+    private IReadOnlyList<ImportRunSummary>? _runs;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _runs = await Store.ListAsync();
+        var next = await ImportService.FindNextRaceMeetingAsync(DateTime.Today, _course);
+        if (next != null)
+        {
+            _date = next.Value.Date;
+            _course = next.Value.Course;
+        }
+    }
+
+    private async Task RunImportAsync()
+    {
+        _running = true;
+        _savedId = null;
+        _error = null;
+        _progress.Clear();
+        _stopSource = new CancellationTokenSource();
+        var progress = new Progress<ImportProgress>(step =>
+        {
+            _progress.Add(step);
+            InvokeAsync(StateHasChanged);
+        });
+        try
+        {
+            var options = new ImportOptions
+            {
+                BatchDelay = TimeSpan.FromMilliseconds(Math.Max(0, _batchDelayMs))
+            };
+            var snapshot = await ImportService.ImportAsync(
+                _date, _course, progress, _stopSource.Token, options);
+            _savedId = await Store.SaveAsync(snapshot);
+            _savedStatus = snapshot.Status;
+            _runs = await Store.ListAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            _error = "Import stopped by user; partial data was not saved.";
+        }
+        catch (Exception exception) when (
+            exception is HttpRequestException || exception is InvalidOperationException)
+        {
+            _error = exception.Message;
+        }
+        finally
+        {
+            _running = false;
+            _stopSource?.Dispose();
+            _stopSource = null;
+        }
+    }
+
+    private void StopImport() => _stopSource?.Cancel();
+}

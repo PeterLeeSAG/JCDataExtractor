@@ -33,7 +33,9 @@ non-empty), `1` failure/no race cards, `64` bad arguments.
 | --- | --- |
 | `JCDataExtractor.Models` | Typed models for meetings, entries, results, odds, profiles, records and statistics |
 | `JCDataExtractor.Services` | `WebDataService` — all HKJC extractors |
+| `JCDataExtractor.Application` | Import pipeline (`MeetingImportService`), snapshot store, data-quality validation |
 | `JCDataExtractor` | Console app that builds the JSON meeting snapshot |
+| `JCDataExtractor.Web` | Blazor web UI: dashboard, import, check imported meetings/races, data quality |
 | `JCDataExtractor.ServicesTests` | Offline unit tests + live integration tests |
 
 ## Extractors
@@ -60,6 +62,21 @@ fixed race dates; run them explicitly:
 ```bash
 dotnet test --filter "TestCategory=Integration"
 ```
+
+## Web UI
+
+```bash
+cd JCDataExtractor
+dotnet run --project JCDataExtractor.Web
+```
+
+Then open the printed URL. Phase 1 screens: Dashboard, Import (live
+per-dataset progress + history), Meetings → Race (check imported
+entries/results/odds), and Data Quality. Imported snapshots are stored
+as JSON files under `JCDataExtractor.Web/data/snapshots/` (configurable
+via `SnapshotDirectory` in `appsettings.json`) behind an
+`ISnapshotStore` interface, so a Dapper/SQL Server store can replace the
+file store later without UI changes.
 
 ## Status / roadmap
 

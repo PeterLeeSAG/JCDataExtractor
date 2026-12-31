@@ -1,0 +1,53 @@
+@page "/quality"
+@inject ISnapshotStore Store
+
+<PageTitle>Data Quality · JCDataExtractor</PageTitle>
+<h1>Data Quality</h1>
+<p class="sub">Validation rules make silent wrong/missing data visible — drill down, then re-import.</p>
+
+@if (_issues == null)
+{
+    <p>Loading…</p>
+}
+else if (_issues.Count == 0)
+{
+    <div class="note">✅ No quality issues found in stored snapshots.</div>
+}
+else
+{
+    <div class="scroll"><table>
+        <thead><tr><th>Rule</th><th>Severity</th><th>Scope</th><th>Detail</th><th>Snapshot</th></tr></thead>
+        <tbody>
+        @foreach (var (issue, runId) in _issues)
+        {
+            <tr>
+                <td>@issue.Rule</td>
+                <td><span class="badge @(issue.Severity == "Error" ? "bad" : "warn")">@issue.Severity</span></td>
+                <td>@issue.Scope</td>
+                <td>@issue.Detail</td>
+                <td><a href="meetings/@runId">Open meeting</a></td>
+            </tr>
+        }
+        </tbody>
+    </table></div>
+}
+
+@code {
+    private List<(QualityIssue Issue, string RunId)>? _issues;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _issues = new List<(QualityIssue, string)>();
+        foreach (var run in await Store.ListAsync())
+        {
+            var snapshot = await Store.LoadAsync(run.Id);
+            if (snapshot == null)
+            {
+                continue;
+            }
+
+            _issues.AddRange(SnapshotValidator.Validate(snapshot)
+                .Select(issue => (issue, run.Id)));
+        }
+    }
+}
