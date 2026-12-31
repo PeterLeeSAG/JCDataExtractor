@@ -1,0 +1,113 @@
+@page "/jockeys/{Id}"
+@rendermode InteractiveServer
+@inject EntityIndex Index
+@inject ProfileService Profiles
+
+<PageTitle>Jockey · JCDataExtractor</PageTitle>
+<p><a href="jockeys">← Jockeys</a></p>
+<h1>@(_summary?.Name ?? _data?.Profile?.jockeyName ?? Id)</h1>
+@if (_summary != null)
+{
+    <p class="sub">@_summary.Appearances imported rides · @_summary.Wins wins ·
+        last seen @_summary.LastSeen.ToString("d MMM yyyy")</p>
+}
+
+<div class="row">
+    <label>Stopper between batches
+        <input type="number" min="0" step="100" style="width:90px" @bind="_batchDelayMs" /> ms
+    </label>
+    <button class="btn" disabled="@_running" @onclick="RefreshAsync">
+        @(_running ? "Refreshing…" : "↻ Refresh from HKJC")
+    </button>
+    <button class="btn ghost" disabled="@(!_running)" @onclick="() => _stopSource?.Cancel()">■ Stop</button>
+</div>
+@if (_progress.Count > 0)
+{
+    <ul class="check">
+        @foreach (var step in _progress)
+        {
+            <li>@(step.Succeeded ? "✅" : "⚠️") @step.Dataset
+                @if (!step.Succeeded) { <small>— @step.Detail</small> }</li>
+        }
+    </ul>
+}
+@if (_error != null) { <div class="note">@_error</div> }
+
+@if (_data?.Profile != null)
+{
+    <div class="grid">
+        <div class="card"><div class="lab">Profile</div>
+            <p>Age @_data.Profile.age · @_data.Profile.nationality<br />@_data.Profile.background</p></div>
+        @if (_data.WinStatistics != null)
+        {
+            <div class="card"><div class="lab">Current season</div>
+                <div class="big">@_data.WinStatistics.wins wins</div>
+                <p>@_data.WinStatistics.totalRides rides · @_data.WinStatistics.winPercent.ToString("0.0")% win<br />
+                   Stakes HK$@_data.WinStatistics.stakesWon.ToString("N0")</p></div>
+        }
+        <div class="card"><div class="lab">Honours</div><p>@_data.Profile.honours</p></div>
+    </div>
+}
+
+@if (_data != null && _data.RidingRecords.Count > 0)
+{
+    <h2>Riding records (current season)</h2>
+    <div class="scroll"><table>
+        <thead><tr><th>Index</th><th>Placing</th><th>Course</th><th class="num">Dist</th><th>Class</th>
+            <th>Going</th><th>Horse</th><th class="num">Draw</th><th class="num">Rtg</th><th>Trainer</th></tr></thead>
+        <tbody>
+        @foreach (var r in _data.RidingRecords)
+        {
+            <tr><td>@r.index</td><td>@r.placing</td><td>@r.trackCourse</td><td class="num">@r.distance</td>
+                <td>@r.raceClass</td><td>@r.going</td><td>@r.horse</td><td class="num">@r.draw</td>
+                <td class="num">@r.rtg</td><td>@r.trainer</td></tr>
+        }
+        </tbody></table></div>
+}
+
+@code {
+    [Parameter] public string Id { get; set; } = string.Empty;
+
+    private PersonSummary? _summary;
+    private JockeyProfileData? _data;
+    private readonly List<ImportProgress> _progress = new();
+    private bool _running;
+    private int _batchDelayMs = 500;
+    private string? _error;
+    private CancellationTokenSource? _stopSource;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _summary = (await Index.JockeysAsync())
+            .FirstOrDefault(p => string.Equals(p.Id, Id, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task RefreshAsync()
+    {
+        _running = true;
+        _error = null;
+        _progress.Clear();
+        _stopSource = new CancellationTokenSource();
+        var progress = new Progress<ImportProgress>(step =>
+        {
+            _progress.Add(step);
+            InvokeAsync(StateHasChanged);
+        });
+        try
+        {
+            _data = await Profiles.GetJockeyProfileAsync(
+                Id, progress, _stopSource.Token,
+                new ImportOptions { BatchDelay = TimeSpan.FromMilliseconds(Math.Max(0, _batchDelayMs)) });
+        }
+        catch (OperationCanceledException)
+        {
+            _error = "Refresh stopped by user.";
+        }
+        finally
+        {
+            _running = false;
+            _stopSource?.Dispose();
+            _stopSource = null;
+        }
+    }
+}
