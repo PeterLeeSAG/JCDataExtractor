@@ -133,6 +133,59 @@ namespace JCDataExtractor.Services.Tests
         }
 
         [TestMethod()]
+        public async Task AnalysisComputesDrawFavouriteAndRatingMovement()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new JsonSnapshotStore(directory);
+                foreach (var (date, rating) in new[]
+                         { (new DateTime(2026, 12, 24), "80"), (new DateTime(2026, 12, 31), "84") })
+                {
+                    var snapshot = SampleSnapshot();
+                    snapshot.RaceDate = date;
+                    snapshot.CapturedAt = new DateTimeOffset(date.AddHours(9), TimeSpan.FromHours(8));
+                    snapshot.Cards[0].distance = "1650";
+                    snapshot.Cards[0].RaceCardEntries[0].draw = "1";
+                    snapshot.Cards[0].RaceCardEntries[0].rating = rating;
+                    snapshot.Cards[0].RaceCardEntries[1].draw = "2";
+                    snapshot.RaceResults.Add(new RaceResult
+                    {
+                        raceNo = 5,
+                        distance = "1650",
+                        entries = new List<RaceResultEntry>
+                        {
+                            new() { placing = 1, horseId = "H1", horseName = "ALPHA",
+                                    jockey = "Z Purton", trainer = "A S Cruz", draw = 1, winOdds = 2.5 },
+                            new() { placing = 2, horseId = "H2", horseName = "BETA",
+                                    jockey = "H Bowman", trainer = "D J Hall", draw = 2, winOdds = 5.0 }
+                        }
+                    });
+                    await store.SaveAsync(snapshot);
+                }
+
+                var analysis = new AnalysisService(store);
+                var draw = await analysis.DrawBiasAsync(new AnalysisFilter());
+                Assert.AreEqual(100.0, draw.Single(r => r.Draw == 1).WinPercent);
+                Assert.AreEqual(150.0, draw.Single(r => r.Draw == 1).RoiPercent);
+
+                var favourite = await analysis.FavouritePerformanceAsync(new AnalysisFilter());
+                Assert.AreEqual(2, favourite[0].Races);
+                Assert.AreEqual(100.0, favourite[0].WinPercent);
+
+                var movement = await analysis.RatingMovementAsync();
+                Assert.AreEqual(4, movement.Single(r => r.HorseId == "H1").Change);
+            }
+            finally
+            {
+                if (Directory.Exists(directory))
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+            }
+        }
+
+        [TestMethod()]
         public void SnapshotStatusReflectsMissingData()
         {
             var snapshot = SampleSnapshot();

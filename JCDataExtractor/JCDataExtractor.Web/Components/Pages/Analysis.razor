@@ -1,0 +1,206 @@
+@page "/analysis"
+@rendermode InteractiveServer
+@inject AnalysisService AnalysisService
+
+<PageTitle>Analysis · JCDataExtractor</PageTitle>
+<h1>Analysis</h1>
+<p class="sub">Read-only over imported data. Sample sizes always shown; ROI is win-pool $1 level stakes at final odds.</p>
+
+@if (_coverage != null)
+{
+    <div class="note">Coverage: <b>@_coverage.Meetings meetings</b> ·
+        @_coverage.RacesWithResults races with results · @_coverage.Runners runners
+        @if (_coverage.From != null)
+        {
+            <span>· @_coverage.From.Value.ToString("d MMM yyyy") – @_coverage.To!.Value.ToString("d MMM yyyy")</span>
+        }
+        @if (_coverage.RacesWithResults == 0)
+        {
+            <span>— import past meetings (with results) to populate analysis.</span>
+        }
+    </div>
+}
+
+<div class="tabs">
+    <button class="@(_tab == "draw" ? "on" : "")" @onclick='() => _tab = "draw"'>Draw bias</button>
+    <button class="@(_tab == "combos" ? "on" : "")" @onclick='() => _tab = "combos"'>Jockey/Trainer combos</button>
+    <button class="@(_tab == "favourite" ? "on" : "")" @onclick='() => _tab = "favourite"'>Favourite performance</button>
+    <button class="@(_tab == "rating" ? "on" : "")" @onclick='() => _tab = "rating"'>Rating movement</button>
+    <button class="@(_tab == "odds" ? "on" : "")" @onclick='() => _tab = "odds"'>Odds movement</button>
+</div>
+
+<div class="row">
+    <select @bind="_course" @bind:after="ReloadAsync">
+        <option value="">All courses</option>
+        <option value="ST">ST — Sha Tin</option>
+        <option value="HV">HV — Happy Valley</option>
+    </select>
+    <input placeholder="Distance e.g. 1200 (blank = all)" style="width:200px"
+           @bind="_distance" @bind:event="onchange" @bind:after="ReloadAsync" />
+    @if (_tab == "combos")
+    {
+        <label>Min rides <input type="number" min="1" style="width:70px"
+               @bind="_minRides" @bind:after="ReloadAsync" /></label>
+    }
+    <span class="grow"></span>
+    <a class="btn ghost" href="@CsvHref" download="@(_tab).csv">Export CSV</a>
+</div>
+<br />
+
+@if (_loading)
+{
+    <p>Loading…</p>
+}
+else if (_tab == "draw")
+{
+    <h2>Win % by draw (n=@_draw.Sum(r => r.Runners) runners)</h2>
+    <div class="card">
+        @foreach (var row in _draw)
+        {
+            <div class="row" style="margin:4px 0">
+                <span style="width:60px">Draw @row.Draw</span>
+                <div class="bar"><i style="width:@BarWidth(row.WinPercent)%"></i></div>
+                <b>@row.WinPercent.ToString("0.0")%</b><small>n=@row.Runners</small>
+            </div>
+        }
+    </div>
+    <br />
+    <div class="scroll"><table>
+        <thead><tr><th>Draw</th><th class="num">Runners</th><th class="num">Wins</th><th class="num">Places</th>
+            <th class="num">Win %</th><th class="num">Place %</th><th class="num">ROI (win)</th></tr></thead>
+        <tbody>
+        @foreach (var row in _draw)
+        {
+            <tr><td>@row.Draw</td><td class="num">@row.Runners</td><td class="num">@row.Wins</td>
+                <td class="num">@row.Places</td><td class="num">@row.WinPercent.ToString("0.0")%</td>
+                <td class="num">@row.PlacePercent.ToString("0.0")%</td>
+                <td class="num">@row.RoiPercent.ToString("+0;-0;0")%</td></tr>
+        }
+        </tbody></table></div>
+}
+else if (_tab == "combos")
+{
+    <div class="scroll"><table>
+        <thead><tr><th>Jockey</th><th>Trainer</th><th class="num">Rides</th><th class="num">Wins</th>
+            <th class="num">Win %</th><th class="num">ROI (win)</th></tr></thead>
+        <tbody>
+        @foreach (var row in _combos)
+        {
+            <tr><td>@row.Jockey</td><td>@row.Trainer</td><td class="num">@row.Rides</td>
+                <td class="num">@row.Wins</td><td class="num">@row.WinPercent.ToString("0.0")%</td>
+                <td class="num">@row.RoiPercent.ToString("+0;-0;0")%</td></tr>
+        }
+        </tbody></table></div>
+    @if (_combos.Count == 0) { <p>No combos with at least @_minRides rides in imported results.</p> }
+}
+else if (_tab == "favourite")
+{
+    <p class="sub">Favourite = shortest final win odds in each race.</p>
+    <div class="scroll"><table>
+        <thead><tr><th>Odds band</th><th class="num">Races</th><th class="num">Wins</th><th class="num">Places</th>
+            <th class="num">Win %</th><th class="num">ROI (win)</th></tr></thead>
+        <tbody>
+        @foreach (var row in _favourite)
+        {
+            <tr><td>@row.OddsBand</td><td class="num">@row.Races</td><td class="num">@row.Wins</td>
+                <td class="num">@row.Places</td><td class="num">@row.WinPercent.ToString("0.0")%</td>
+                <td class="num">@row.RoiPercent.ToString("+0;-0;0")%</td></tr>
+        }
+        </tbody></table></div>
+}
+else if (_tab == "rating")
+{
+    <p class="sub">Horses seen in at least two imported meetings, biggest rating change first.</p>
+    <div class="scroll"><table>
+        <thead><tr><th>Horse</th><th class="num">Appearances</th><th class="num">First rating</th>
+            <th class="num">Last rating</th><th class="num">Change</th><th>First seen</th><th>Last seen</th></tr></thead>
+        <tbody>
+        @foreach (var row in _rating)
+        {
+            <tr><td><a href="horses/@row.HorseId">@row.HorseName</a></td>
+                <td class="num">@row.Appearances</td><td class="num">@row.FirstRating</td>
+                <td class="num">@row.LastRating</td>
+                <td class="num">@row.Change.ToString("+0;-0;0")</td>
+                <td>@row.FirstSeen.ToString("d MMM yyyy")</td><td>@row.LastSeen.ToString("d MMM yyyy")</td></tr>
+        }
+        </tbody></table></div>
+    @if (_rating.Count == 0) { <p>No horse appears in two or more imported meetings yet.</p> }
+}
+else
+{
+    <p class="sub">WIN-pool odds, first vs last import capture of the same meeting — import a meeting
+        twice (e.g. morning and before racing) to populate this.</p>
+    <div class="scroll"><table>
+        <thead><tr><th>Meeting</th><th class="num">Race</th><th>Combination</th><th class="num">First odds</th>
+            <th class="num">Last odds</th><th class="num">Change</th><th>Captures</th></tr></thead>
+        <tbody>
+        @foreach (var row in _odds)
+        {
+            <tr><td>@row.RaceDate.ToString("d MMM yyyy") @row.RaceCourse</td><td class="num">@row.RaceNo</td>
+                <td>@row.Combination</td><td class="num">@row.FirstOdds.ToString("0.0")</td>
+                <td class="num">@row.LastOdds.ToString("0.0")</td>
+                <td class="num">@row.ChangePercent.ToString("+0;-0;0")%</td>
+                <td><small>@row.FirstCaptured.ToString("HH:mm") → @row.LastCaptured.ToString("HH:mm")</small></td></tr>
+        }
+        </tbody></table></div>
+    @if (_odds.Count == 0) { <p>No meeting has been imported twice yet.</p> }
+}
+
+@code {
+    private string _tab = "draw";
+    private string _course = string.Empty;
+    private string _distance = string.Empty;
+    private int _minRides = 3;
+    private bool _loading = true;
+    private AnalysisCoverage? _coverage;
+    private IReadOnlyList<DrawBiasRow> _draw = Array.Empty<DrawBiasRow>();
+    private IReadOnlyList<ComboRow> _combos = Array.Empty<ComboRow>();
+    private IReadOnlyList<FavouriteRow> _favourite = Array.Empty<FavouriteRow>();
+    private IReadOnlyList<RatingMovementRow> _rating = Array.Empty<RatingMovementRow>();
+    private IReadOnlyList<OddsMovementRow> _odds = Array.Empty<OddsMovementRow>();
+
+    private AnalysisFilter Filter => new(
+        _course == string.Empty ? null : _course,
+        string.IsNullOrWhiteSpace(_distance) ? null : _distance.Trim());
+
+    protected override async Task OnInitializedAsync() => await ReloadAsync();
+
+    private async Task ReloadAsync()
+    {
+        _loading = true;
+        _coverage = await AnalysisService.CoverageAsync();
+        _draw = await AnalysisService.DrawBiasAsync(Filter);
+        _combos = await AnalysisService.JockeyTrainerCombosAsync(Filter, Math.Max(1, _minRides));
+        _favourite = await AnalysisService.FavouritePerformanceAsync(Filter);
+        _rating = await AnalysisService.RatingMovementAsync();
+        _odds = await AnalysisService.OddsMovementAsync();
+        _loading = false;
+    }
+
+    private double BarWidth(double winPercent)
+    {
+        var max = _draw.Count == 0 ? 0 : _draw.Max(r => r.WinPercent);
+        return max <= 0 ? 0 : winPercent / max * 100;
+    }
+
+    private string CsvHref => "data:text/csv;charset=utf-8," + Uri.EscapeDataString(Csv());
+
+    private string Csv() => _tab switch
+    {
+        "draw" => "Draw,Runners,Wins,Places,WinPercent,PlacePercent,RoiPercent\n" +
+                  string.Join("\n", _draw.Select(r =>
+                      $"{r.Draw},{r.Runners},{r.Wins},{r.Places},{r.WinPercent:0.0},{r.PlacePercent:0.0},{r.RoiPercent:0}")),
+        "combos" => "Jockey,Trainer,Rides,Wins,WinPercent,RoiPercent\n" +
+                    string.Join("\n", _combos.Select(r =>
+                        $"\"{r.Jockey}\",\"{r.Trainer}\",{r.Rides},{r.Wins},{r.WinPercent:0.0},{r.RoiPercent:0}")),
+        "favourite" => "OddsBand,Races,Wins,Places,WinPercent,RoiPercent\n" +
+                       string.Join("\n", _favourite.Select(r =>
+                           $"\"{r.OddsBand}\",{r.Races},{r.Wins},{r.Places},{r.WinPercent:0.0},{r.RoiPercent:0}")),
+        "rating" => "HorseId,Horse,Appearances,FirstRating,LastRating,Change\n" +
+                    string.Join("\n", _rating.Select(r =>
+                        $"{r.HorseId},\"{r.HorseName}\",{r.Appearances},{r.FirstRating},{r.LastRating},{r.Change}")),
+        _ => "RaceDate,Course,Race,Combination,FirstOdds,LastOdds,ChangePercent\n" +
+             string.Join("\n", _odds.Select(r =>
+                 $"{r.RaceDate:yyyy-MM-dd},{r.RaceCourse},{r.RaceNo},{r.Combination},{r.FirstOdds:0.0},{r.LastOdds:0.0},{r.ChangePercent:0}"))
+    };
+}

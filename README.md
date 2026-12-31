@@ -77,7 +77,11 @@ and Trainers: lists aggregated from imported meetings, detail pages
 with imported appearances, and a Refresh-from-HKJC profile load
 (rating/performance/trackwork/veterinary/movement for horses;
 profile/win statistics/riding or runner records for people), using the
-same per-batch stopper and Stop button as the import. Imported snapshots are stored
+same per-batch stopper and Stop button as the import. Phase 3 adds
+Analysis over imported snapshots: draw bias, jockey/trainer combos,
+favourite performance, rating movement and odds movement (first vs
+last capture of a meeting), with course/distance filters, sample
+sizes, ROI at final odds, and CSV export. Imported snapshots are stored
 as JSON files under `JCDataExtractor.Web/data/snapshots/` (configurable
 via `SnapshotDirectory` in `appsettings.json`) behind an
 `ISnapshotStore` interface, so a Dapper/SQL Server store can replace the
