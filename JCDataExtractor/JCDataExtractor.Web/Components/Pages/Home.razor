@@ -1,0 +1,100 @@
+@page "/"
+@inject ISnapshotStore Store
+@inject MeetingImportService ImportService
+
+<PageTitle>Dashboard · JCDataExtractor</PageTitle>
+<h1>Dashboard</h1>
+<p class="sub">Next meeting, last import, and anything that needs attention.</p>
+
+@if (_runs == null)
+{
+    <p>Loading…</p>
+}
+else
+{
+    <div class="grid">
+        <div class="card">
+            <div class="lab">Next meeting</div>
+            @if (_nextMeeting != null)
+            {
+                <div class="big">@_nextMeeting.Value.Date.ToString("ddd d MMM yyyy")</div>
+                <p>@CourseName(_nextMeeting.Value.Course) (@_nextMeeting.Value.Course)</p>
+            }
+            else
+            {
+                <div class="big">Unknown</div>
+                <p><small>Could not find a published meeting in the next 14 days.</small></p>
+            }
+            <a class="btn" href="import">Import</a>
+            <a class="btn ghost" href="meetings">View meetings</a>
+        </div>
+        <div class="card">
+            <div class="lab">Last import</div>
+            @if (_runs.Count > 0)
+            {
+                var last = _runs.OrderByDescending(r => r.CapturedAt).First();
+                <div class="big">@last.Status</div>
+                <p>@last.RaceDate.ToString("d MMM yyyy") · @last.RaceCourse<br />
+                   @last.RaceCount races · @last.EntryCount entries · @last.MissingCount missing</p>
+                <a class="btn ghost" href="meetings/@last.Id">Review data</a>
+            }
+            else
+            {
+                <div class="big">None yet</div>
+                <p>No snapshots imported. Run your first import.</p>
+                <a class="btn" href="import">Import now</a>
+            }
+        </div>
+        <div class="card">
+            <div class="lab">Data coverage</div>
+            <div class="big">@_runs.Select(r => (r.RaceDate, r.RaceCourse)).Distinct().Count() meetings</div>
+            <p>@_runs.Sum(r => r.RaceCount) races · @_runs.Sum(r => r.EntryCount) entries<br />
+               @_runs.Count import runs stored</p>
+        </div>
+    </div>
+
+    @if (_runs.Any(r => r.Status != "Complete"))
+    {
+        <h2>Needs attention</h2>
+        <div class="scroll"><table>
+            <thead><tr><th>Meeting</th><th>Status</th><th class="num">Missing</th><th>Captured</th><th></th></tr></thead>
+            <tbody>
+            @foreach (var run in _runs.Where(r => r.Status != "Complete").Take(5))
+            {
+                <tr>
+                    <td>@run.RaceDate.ToString("d MMM yyyy") @run.RaceCourse</td>
+                    <td><span class="badge @run.Status">@run.Status</span></td>
+                    <td class="num">@run.MissingCount</td>
+                    <td>@run.CapturedAt.ToString("d MMM HH:mm")</td>
+                    <td><a href="meetings/@run.Id">Review</a> · <a href="quality">Data quality</a></td>
+                </tr>
+            }
+            </tbody>
+        </table></div>
+    }
+}
+
+@code {
+    private IReadOnlyList<ImportRunSummary>? _runs;
+    private (DateTime Date, string Course)? _nextMeeting;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _runs = await Store.ListAsync();
+        try
+        {
+            _nextMeeting = await ImportService.FindNextRaceMeetingAsync(DateTime.Today, "HV");
+        }
+        catch (HttpRequestException)
+        {
+            _nextMeeting = null;
+        }
+    }
+
+    private static string CourseName(string course) => course switch
+    {
+        "ST" => "Sha Tin",
+        "HV" => "Happy Valley",
+        _ => course
+    };
+}

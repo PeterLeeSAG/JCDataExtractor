@@ -417,3 +417,5 @@ FodyWeavers.xsd
 /SAGFileCloudApi/SAGFileCloudApi.csproj.user
 obj/
 bin/
+# Imported snapshots (local data)
+**/data/snapshots/

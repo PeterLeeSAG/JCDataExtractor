@@ -1,0 +1,184 @@
+@page "/meetings/{Id}/race/{RaceNo:int}"
+@rendermode InteractiveServer
+@inject ISnapshotStore Store
+
+<PageTitle>Race @RaceNo · JCDataExtractor</PageTitle>
+
+@if (_snapshot == null || _card == null)
+{
+    <h1>Race @RaceNo</h1>
+    <p>@(_loaded ? "Race not found in this snapshot." : "Loading…")</p>
+}
+else
+{
+    <p><a href="meetings/@Id">← Meeting</a></p>
+    <h1>@_snapshot.RaceDate.ToString("d MMM yyyy") · @_snapshot.RaceCourse · Race @_card.raceNo</h1>
+    <p class="sub">@_card.raceName · Class @_card.raceClass · @_card.distance M · Going @_card.going ·
+        @_card.courseType · captured @_snapshot.CapturedAt.ToString("d MMM HH:mm")</p>
+
+    <div class="tabs">
+        <button class="@(_tab == "entries" ? "on" : "")" @onclick='() => _tab = "entries"'>Entries</button>
+        <button class="@(_tab == "result" ? "on" : "")" @onclick='() => _tab = "result"'>Result &amp; payouts</button>
+        <button class="@(_tab == "odds" ? "on" : "")" @onclick='() => _tab = "odds"'>Odds</button>
+    </div>
+
+    @if (_tab == "entries")
+    {
+        <div class="row">
+            <input type="search" placeholder="Filter horse / jockey / trainer…"
+                   @bind="_search" @bind:event="oninput" />
+            <label><input type="checkbox" @bind="_warningsOnly" /> Warnings only</label>
+        </div>
+        <br />
+        <div class="scroll"><table>
+            <thead><tr><th>No.</th><th>Horse</th><th>Brand</th><th class="num">Wt</th><th>Jockey</th>
+                <th class="num">Draw</th><th>Trainer</th><th class="num">Int'l Rtg</th><th class="num">Rtg</th>
+                <th class="num">Age</th><th>Sex</th><th>Gear</th><th>Owner</th><th>Sire</th><th>Dam</th></tr></thead>
+            <tbody>
+            @foreach (var entry in FilteredEntries)
+            {
+                <tr>
+                    <td>@entry.horseNo</td>
+                    <td>@entry.horseName</td>
+                    <td>@entry.brandNo</td>
+                    <td class="num">@entry.takeWeight</td>
+                    <td>@(string.IsNullOrWhiteSpace(entry.jockey)
+                        ? (MarkupString)"<span class=\"badge warn\">no jockey</span>"
+                        : (MarkupString)entry.jockey)</td>
+                    <td class="num">@entry.draw</td>
+                    <td>@entry.trainer</td>
+                    <td class="num">@entry.intlRating</td>
+                    <td class="num">@entry.rating</td>
+                    <td class="num">@entry.age</td>
+                    <td>@entry.sex</td>
+                    <td>@entry.gear</td>
+                    <td>@entry.owner</td>
+                    <td>@entry.sire</td>
+                    <td>@entry.dam</td>
+                </tr>
+            }
+            </tbody>
+        </table></div>
+        @if (_card.StandbyRaceCardEntries?.Count > 0)
+        {
+            <p><small>Stand-by starters: @string.Join(", ",
+                _card.StandbyRaceCardEntries.Select(e => e.horseName))</small></p>
+        }
+    }
+    else if (_tab == "result")
+    {
+        @if (_result == null)
+        {
+            <p>No result imported for this race yet.</p>
+        }
+        else
+        {
+            <div class="scroll"><table>
+                <thead><tr><th>Pla.</th><th>No.</th><th>Horse</th><th>Jockey</th><th>Trainer</th>
+                    <th class="num">Act. Wt</th><th class="num">Dr</th><th>LBW</th>
+                    <th>Running position</th><th>Finish time</th><th class="num">Win odds</th></tr></thead>
+                <tbody>
+                @foreach (var entry in _result.entries.OrderBy(e => e.placing))
+                {
+                    <tr>
+                        <td>@entry.placing</td><td>@entry.horseNo</td><td>@entry.horseName</td>
+                        <td>@entry.jockey</td><td>@entry.trainer</td>
+                        <td class="num">@entry.actualWeight</td><td class="num">@entry.draw</td>
+                        <td>@entry.lengthBehind</td><td>@entry.runningPosition</td>
+                        <td>@entry.finishTime</td><td class="num">@entry.winOdds</td>
+                    </tr>
+                }
+                </tbody>
+            </table></div>
+
+            @if (_result.payouts.Count > 0)
+            {
+                <h2>Payouts</h2>
+                <div class="scroll"><table>
+                    <thead><tr><th>Pool</th><th>Winning combination</th><th class="num">Dividend (HK$)</th></tr></thead>
+                    <tbody>
+                    @foreach (var payout in _result.payouts)
+                    {
+                        <tr><td>@payout.poolName</td><td>@payout.winningCombination</td>
+                            <td class="num">@payout.payout</td></tr>
+                    }
+                    </tbody>
+                </table></div>
+            }
+
+            @if (_result.incidents.Count > 0)
+            {
+                <h2>Incidents</h2>
+                <div class="scroll"><table>
+                    <thead><tr><th>Pla.</th><th>No.</th><th>Horse</th><th>Incident</th></tr></thead>
+                    <tbody>
+                    @foreach (var incident in _result.incidents)
+                    {
+                        <tr><td>@incident.placing</td><td>@incident.horseNo</td>
+                            <td>@incident.horseName</td><td>@incident.incident</td></tr>
+                    }
+                    </tbody>
+                </table></div>
+            }
+        }
+    }
+    else
+    {
+        @if (_odds == null)
+        {
+            <p>No odds imported for this race yet.</p>
+        }
+        else
+        {
+            @foreach (var pool in _odds.pools)
+            {
+                <h2>@pool.oddsType <small>@pool.status · updated @pool.lastUpdateTime</small></h2>
+                <div class="scroll"><table>
+                    <thead><tr><th>Combination</th><th class="num">Odds</th><th>Hot favourite</th>
+                        <th>Banker combination</th><th class="num">Banker odds</th></tr></thead>
+                    <tbody>
+                    @foreach (var node in pool.odds)
+                    {
+                        <tr><td>@node.combination</td><td class="num">@node.oddsValue</td>
+                            <td>@(node.hotFavourite ? "★" : "")</td>
+                            <td>@node.bankerCombination</td><td class="num">@node.bankerOddsValue</td></tr>
+                    }
+                    </tbody>
+                </table></div>
+            }
+        }
+    }
+}
+
+@code {
+    [Parameter] public string Id { get; set; } = string.Empty;
+    [Parameter] public int RaceNo { get; set; }
+
+    private MeetingSnapshot? _snapshot;
+    private RaceCard? _card;
+    private RaceResult? _result;
+    private RaceOdds? _odds;
+    private bool _loaded;
+    private string _tab = "entries";
+    private string _search = string.Empty;
+    private bool _warningsOnly;
+
+    private IEnumerable<RaceCardEntry> FilteredEntries =>
+        (_card?.RaceCardEntries ?? new List<RaceCardEntry>())
+            .Where(entry => _search == string.Empty ||
+                            $"{entry.horseName} {entry.jockey} {entry.trainer}"
+                                .Contains(_search, StringComparison.OrdinalIgnoreCase))
+            .Where(entry => !_warningsOnly ||
+                            string.IsNullOrWhiteSpace(entry.jockey) ||
+                            string.IsNullOrWhiteSpace(entry.trainer) ||
+                            entry.rating is "0" or "");
+
+    protected override async Task OnInitializedAsync()
+    {
+        _snapshot = await Store.LoadAsync(Id);
+        _card = _snapshot?.Cards.FirstOrDefault(card => card.raceNo == RaceNo);
+        _result = _snapshot?.RaceResults.FirstOrDefault(result => result.raceNo == RaceNo);
+        _odds = _snapshot?.RaceOdds.FirstOrDefault(odds => odds.raceNo == RaceNo);
+        _loaded = true;
+    }
+}

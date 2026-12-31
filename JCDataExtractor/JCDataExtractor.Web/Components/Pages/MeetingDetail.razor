@@ -1,0 +1,99 @@
+@page "/meetings/{Id}"
+@inject ISnapshotStore Store
+
+<PageTitle>Meeting · JCDataExtractor</PageTitle>
+
+@if (_snapshot == null)
+{
+    <h1>Meeting</h1>
+    <p>@(_loaded ? "Snapshot not found." : "Loading…")</p>
+}
+else
+{
+    <h1>@_snapshot.RaceDate.ToString("d MMM yyyy") · @CourseName(_snapshot.RaceCourse)</h1>
+    <p class="sub">Import captured @_snapshot.CapturedAt.ToString("d MMM yyyy HH:mm") ·
+        <span class="badge @_snapshot.Status">@_snapshot.Status</span> ·
+        @_snapshot.Cards.Count races · @_snapshot.RaceResults.Count results · @_snapshot.RaceOdds.Count odds pools</p>
+
+    @if (_snapshot.MissingData.Count > 0)
+    {
+        <div class="note"><b>Missing data (@_snapshot.MissingData.Count):</b>
+            <ul class="check">
+                @foreach (var missing in _snapshot.MissingData)
+                {
+                    <li>⚠️ @missing</li>
+                }
+            </ul>
+        </div>
+    }
+
+    <h2>Races</h2>
+    <div class="scroll"><table>
+        <thead><tr><th>Race</th><th>Name</th><th>Class</th><th>Distance</th><th>Going</th>
+            <th>Course</th><th class="num">Runners</th><th>Result</th><th>Odds</th><th></th></tr></thead>
+        <tbody>
+        @foreach (var card in _snapshot.Cards.OrderBy(c => c.raceNo))
+        {
+            <tr>
+                <td>@card.raceNo</td>
+                <td>@card.raceName</td>
+                <td>@card.raceClass</td>
+                <td>@card.distance</td>
+                <td>@card.going</td>
+                <td>@card.courseType</td>
+                <td class="num">@(card.RaceCardEntries?.Count ?? 0)</td>
+                <td>@(_snapshot.RaceResults.Any(r => r.raceNo == card.raceNo) ? "✓" : "—")</td>
+                <td>@(_snapshot.RaceOdds.Any(o => o.raceNo == card.raceNo) ? "✓" : "—")</td>
+                <td><a href="meetings/@Id/race/@card.raceNo">Check entries →</a></td>
+            </tr>
+        }
+        </tbody>
+    </table></div>
+
+    <h2>Meeting datasets</h2>
+    <div class="scroll"><table>
+        <thead><tr><th>Dataset</th><th>Present</th></tr></thead>
+        <tbody>
+            <tr><td>Jockey ranking</td><td>@Present(_snapshot.JockeyRanking.Count)</td></tr>
+            <tr><td>Trainer ranking</td><td>@Present(_snapshot.TrainerRanking.Count)</td></tr>
+            <tr><td>Draw stats</td><td>@Present(_snapshot.DrawStats.Count)</td></tr>
+            <tr><td>Race entries</td><td>@Present(_snapshot.RaceEntries != null)</td></tr>
+            <tr><td>Jockey rides</td><td>@Present(_snapshot.JockeyRideSchedule != null)</td></tr>
+            <tr><td>Trainer entries</td><td>@Present(_snapshot.TrainerEntrySchedule != null)</td></tr>
+            <tr><td>Trackwork</td><td>@Present(_snapshot.TrackworkMeeting != null)</td></tr>
+            <tr><td>Veterinary records</td><td>@Present(_snapshot.VeterinaryRecords?.Count)</td></tr>
+            <tr><td>Exceptional factors</td><td>@Present(_snapshot.ExceptionalFactors?.Count)</td></tr>
+            <tr><td>Form line</td><td>@Present(_snapshot.FormLineReport != null)</td></tr>
+            <tr><td>Race report</td><td>@Present(_snapshot.RaceReportFull != null)</td></tr>
+            <tr><td>Barrier trials</td><td>@Present(_snapshot.BarrierTrialMeeting != null)</td></tr>
+            <tr><td>Fixture</td><td>@Present(_snapshot.RaceFixture != null)</td></tr>
+            <tr><td>Favourite statistics</td><td>@Present(_snapshot.JockeyFavouriteStats?.Count)</td></tr>
+            <tr><td>Challenge statistics</td><td>@Present(_snapshot.JockeyChallengeStats?.Count)</td></tr>
+            <tr><td>Latest horse updates</td><td>@Present(_snapshot.LatestHorseUpdates?.Count)</td></tr>
+            <tr><td>Declared-starter veterinary</td><td>@Present(_snapshot.DeclaredStarterVeterinaryRecords?.Count)</td></tr>
+        </tbody>
+    </table></div>
+}
+
+@code {
+    [Parameter] public string Id { get; set; } = string.Empty;
+
+    private MeetingSnapshot? _snapshot;
+    private bool _loaded;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _snapshot = await Store.LoadAsync(Id);
+        _loaded = true;
+    }
+
+    private static string Present(bool present) => present ? "✓" : "—";
+    private static string Present(int? count) => count is > 0 ? $"✓ ({count})" : "—";
+
+    private static string CourseName(string course) => course switch
+    {
+        "ST" => "Sha Tin",
+        "HV" => "Happy Valley",
+        _ => course
+    };
+}

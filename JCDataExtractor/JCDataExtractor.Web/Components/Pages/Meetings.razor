@@ -1,0 +1,68 @@
+@page "/meetings"
+@rendermode InteractiveServer
+@inject ISnapshotStore Store
+@inject NavigationManager Navigation
+
+<PageTitle>Meetings · JCDataExtractor</PageTitle>
+<h1>Meetings</h1>
+<p class="sub">Check imported data meeting by meeting; every value traces to its import run.</p>
+
+<div class="row">
+    <input type="search" placeholder="Search date / course…" @bind="_search" @bind:event="oninput" />
+    <select @bind="_course">
+        <option value="">All courses</option>
+        <option value="ST">ST</option>
+        <option value="HV">HV</option>
+    </select>
+    <label><input type="checkbox" @bind="_warningsOnly" /> Only with warnings</label>
+</div>
+<br />
+
+@if (_runs == null)
+{
+    <p>Loading…</p>
+}
+else
+{
+    <div class="scroll"><table>
+        <thead><tr><th>Date</th><th>Course</th><th class="num">Races</th><th class="num">Entries</th>
+            <th class="num">Results</th><th class="num">Odds</th><th>Captured</th><th>Status</th></tr></thead>
+        <tbody>
+        @foreach (var run in Filtered)
+        {
+            <tr class="clickable" @onclick="() => Open(run.Id)">
+                <td>@run.RaceDate.ToString("d MMM yyyy")</td>
+                <td>@run.RaceCourse</td>
+                <td class="num">@run.RaceCount</td>
+                <td class="num">@run.EntryCount</td>
+                <td class="num">@run.ResultCount</td>
+                <td class="num">@run.OddsCount</td>
+                <td>@run.CapturedAt.ToString("d MMM HH:mm")</td>
+                <td><span class="badge @run.Status">@run.Status</span></td>
+            </tr>
+        }
+        </tbody>
+    </table></div>
+    @if (!Filtered.Any())
+    {
+        <p>No meetings match. <a href="import">Run an import</a>.</p>
+    }
+}
+
+@code {
+    private IReadOnlyList<ImportRunSummary>? _runs;
+    private string _search = string.Empty;
+    private string _course = string.Empty;
+    private bool _warningsOnly;
+
+    private IEnumerable<ImportRunSummary> Filtered => (_runs ?? Array.Empty<ImportRunSummary>())
+        .Where(run => _course == string.Empty || run.RaceCourse == _course)
+        .Where(run => !_warningsOnly || run.Status != "Complete")
+        .Where(run => _search == string.Empty ||
+                      $"{run.RaceDate:d MMM yyyy} {run.RaceCourse}"
+                          .Contains(_search, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync() => _runs = await Store.ListAsync();
+
+    private void Open(string id) => Navigation.NavigateTo($"meetings/{id}");
+}
