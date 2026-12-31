@@ -1,0 +1,70 @@
+# JCDataExtractor
+
+Data extractor / crawler for Hong Kong Jockey Club (HKJC) racing data,
+written in C# on .NET 10. It reads the current HKJC website's
+server-rendered HTML (HtmlAgilityPack) and GraphQL endpoints over plain
+HTTP — no browser automation — and maps everything to typed models.
+
+## Run it
+
+Requires the .NET 10 SDK (see `global.json`).
+
+```bash
+cd JCDataExtractor
+dotnet run --project JCDataExtractor -- --date 2026-12-23 --course HV
+```
+
+This writes a JSON meeting snapshot (`hkjc-YYYYMMDD-<course>.json` in the
+current directory, or `--output <path>`) containing race cards, results,
+odds, jockey/trainer rankings, draw stats, entries, ride/entry schedules,
+trackwork, veterinary records, exceptional factors, form line, race
+report, barrier trials, fixture, favourite/challenge statistics and
+latest-horse updates. Datasets HKJC has not published yet are listed
+under `missingData` instead of failing the run. Without `--date`, it
+searches forward for the next published race meeting. Arguments are
+strict (`--date yyyy-MM-dd`, `--course ST|HV`, `--output <path>`,
+`--help`); unknown options or invalid values are errors. Exit codes:
+`0` complete snapshot, `2` partial snapshot written (`missingData`
+non-empty), `1` failure/no race cards, `64` bad arguments.
+
+## Projects
+
+| Project | Purpose |
+| --- | --- |
+| `JCDataExtractor.Models` | Typed models for meetings, entries, results, odds, profiles, records and statistics |
+| `JCDataExtractor.Services` | `WebDataService` — all HKJC extractors |
+| `JCDataExtractor` | Console app that builds the JSON meeting snapshot |
+| `JCDataExtractor.ServicesTests` | Offline unit tests + live integration tests |
+
+## Extractors
+
+`WebDataService` covers, among others: race cards and full meetings,
+draw statistics, jockey/trainer rankings, profiles, win/favourite/
+challenge statistics, horse records and analysis (ratings, performance,
+trackwork, movement, veterinary), riding/runner records, race results,
+entries, schedules, race reports, running comments, exceptional factors,
+form lines, trackwork, veterinary and declared-starter records, barrier
+trials, fixtures, latest-horse updates, and race odds.
+
+## Build and test
+
+```bash
+cd JCDataExtractor
+dotnet build
+dotnet test --filter "TestCategory!=Integration"   # offline unit tests (what CI runs)
+```
+
+The remaining tests are **live integration tests** against hkjc.com with
+fixed race dates; run them explicitly:
+
+```bash
+dotnet test --filter "TestCategory=Integration"
+```
+
+## Status / roadmap
+
+- `DBDataService` is still a stub. The planned persistence layer is
+  Dapper + SQL Server; `CreateSystemTable.sql` is a draft schema that
+  needs fixing (composite keys, column sizes/types) before use.
+
+Please scrape responsibly: keep request rates low and respect HKJC's terms.

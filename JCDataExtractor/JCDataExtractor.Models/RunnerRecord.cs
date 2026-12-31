@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection.Metadata;
@@ -16,7 +16,7 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// Race LINK
         /// </summary>
-        public string raceURL { get; set; }
+        public string raceURL { get; set; } = string.Empty;
         //private string _raceURL;
         //public string raceURL 
         //{ 
@@ -31,11 +31,11 @@ namespace JCDataExtractor.Models
         /// 名次
         /// </summary>
         /// 
-        public string placing { get; set; }
+        public string placing { get; set; } = string.Empty;
         /// <summary>
         /// 跑道/賽道
         /// </summary>
-        public string trackCourse { get; set; }
+        public string trackCourse { get; set; } = string.Empty;
         /// <summary>
         /// 途程
         /// </summary>
@@ -43,15 +43,15 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// 賽事班次
         /// </summary>
-        public string raceClass { get; set; }
+        public string raceClass { get; set; } = string.Empty;
         /// <summary>
         /// 場地狀況
         /// </summary>
-        public string going { get; set; }
+        public string going { get; set; } = string.Empty;
         /// <summary>
         /// 馬名					 
         /// </summary>
-        public string horse { get; set; }
+        public string horse { get; set; } = string.Empty;
         /// <summary>
         /// 檔位
         /// </summary>
@@ -67,11 +67,11 @@ namespace JCDataExtractor.Models
         /// <summary>
         /// 騎師
         /// </summary>
-        public string jockey { get; set; }
+        public string jockey { get; set; } = string.Empty;
         /// <summary>
         /// 配備
         /// </summary>
-        public string gear { get; set; }
+        public string gear { get; set; } = string.Empty;
         /// <summary>
         /// 馬匹體重
         /// </summary>
@@ -81,9 +81,9 @@ namespace JCDataExtractor.Models
         /// </summary>
         public int actualWeight { get; set; }
 
-        public string horseFirst { get; set; }
-        public string horseSecond { get; set; }
-        public string horseThird { get; set; }
+        public string horseFirst { get; set; } = string.Empty;
+        public string horseSecond { get; set; } = string.Empty;
+        public string horseThird { get; set; } = string.Empty;
         public RaceInfo GetRaceInfo()
         { 
             return new RaceInfo(this.raceURL);
@@ -92,8 +92,8 @@ namespace JCDataExtractor.Models
 
     public class RunnerRecordExt : RunnerRecord
     { 
-        public Jockey jockey { get; set; }
-        public Horse horse { get; set; }
+        public Jockey jockey { get; set; } = new Jockey();
+        public Horse horse { get; set; } = new Horse();
 
         public RunnerRecordExt()
         {

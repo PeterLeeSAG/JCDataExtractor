@@ -1,4 +1,4 @@
-﻿namespace JCDataExtractor.Models
+namespace JCDataExtractor.Models
 {
     public class RaceCardEntry
     {
@@ -40,126 +40,130 @@
         /// <summary>
         /// 6次近績
         /// </summary>
-        public string last6Runs { get; set; }
+        public string last6Runs { get; set; } = string.Empty;
 
         /// <summary>
         /// 綵衣, Link of image
         /// </summary>
-        public string colour { get; set; }
+        public string colour { get; set; } = string.Empty;
 
         /// <summary>
         /// 馬名
         /// </summary>
-        public string horseName { get; set; }
+        public string horseName { get; set; } = string.Empty;
+        public string horseId { get; set; } = string.Empty;
 
         /// <summary>
         /// 烙號
         /// </summary>
-        public string brandNo { get; set; }
+        public string brandNo { get; set; } = string.Empty;
 
         /// <summary>
         /// 負磅
         /// </summary>
-        public string takeWeight { get; set; }
+        public string takeWeight { get; set; } = string.Empty;
 
         /// <summary>
         /// 騎師
         /// </summary>
-        public string jockey { get; set; }
+        public string jockey { get; set; } = string.Empty;
+        public string jockeyId { get; set; } = string.Empty;
 
         /// <summary>
         /// 可能超磅
         /// </summary>
-        public string probableOverWeight { get; set; }
+        public string probableOverWeight { get; set; } = string.Empty;
 
         /// <summary>
         /// 檔位
         /// </summary>
-        public string draw { get; set; }
+        public string draw { get; set; } = string.Empty;
 
         /// <summary>
         /// 練馬師
         /// </summary>
-        public string trainer { get; set; }
+        public string trainer { get; set; } = string.Empty;
+        public string trainerId { get; set; } = string.Empty;
 
         /// <summary>
         /// 國際評分
         /// </summary>
-        public string intlRating { get; set; }
+        public string intlRating { get; set; } = string.Empty;
 
         /// <summary>
         /// 評分
         /// </summary>
-        public string rating { get; set; }
+        public string rating { get; set; } = string.Empty;
 
         /// <summary>
         /// 評分+/-
         /// </summary>
-        public string ratingChange { get; set; }
+        public string ratingChange { get; set; } = string.Empty;
 
         /// <summary>
         /// 排位體重
         /// </summary>
-        public string horseWeightDeclare { get; set; }
+        public string horseWeightDeclare { get; set; } = string.Empty;
 
         /// <summary>
         /// 排位體重+/-
         /// </summary>
-        public string horseWeightDiff { get; set; }
+        public string horseWeightDiff { get; set; } = string.Empty;
 
         /// <summary>
         /// 最佳時間
         /// </summary>
-        public string bestTime { get; set; }
+        public string bestTime { get; set; } = string.Empty;
 
         /// <summary>
         /// 馬齡
         /// </summary>
-        public string age { get; set; }
+        public string age { get; set; } = string.Empty;
 
         /// <summary>
         /// 分齡讓磅
         /// </summary>
-        public string handicapWeight { get; set; }
+        public string handicapWeight { get; set; } = string.Empty;
 
         /// <summary>
         /// 性別
         /// </summary>
-        public string sex { get; set; }
+        public string sex { get; set; } = string.Empty;
 
         /// <summary>
         /// 今季獎金
         /// </summary>
-        public string seasonStakes { get; set; }
+        public string seasonStakes { get; set; } = string.Empty;
 
         /// <summary>
         ///  優先參賽次序
         /// </summary>
-        public string priority { get; set; }
+        public string priority { get; set; } = string.Empty;
 
         /// <summary>
         /// 配備
         /// </summary>
-        public string gear { get; set; }
+        public string gear { get; set; } = string.Empty;
 
         /// <summary>
         /// 馬主
         /// </summary>
-        public string owner { get; set; }
+        public string owner { get; set; } = string.Empty;
 
         /// <summary>
         /// 父系
         /// </summary>
-        public string sire { get; set; }
+        public string sire { get; set; } = string.Empty;
 
         /// <summary>
         /// 母系
         /// </summary>
-        public string dam { get; set; }
+        public string dam { get; set; } = string.Empty;
 
         /// <summary>
         /// 進口類別
         /// </summary>
-        public string importCat { get; set; }
+        public string importCat { get; set; } = string.Empty;
+        public bool isStandby { get; set; }
     }
 }
