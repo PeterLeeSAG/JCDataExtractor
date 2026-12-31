@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="..\JCDataExtractor.Application\JCDataExtractor.Application.csproj" />
     <ProjectReference Include="..\JCDataExtractor.Models\JCDataExtractor.Models.csproj" />
+    <ProjectReference Include="..\JCDataExtractor.Data\JCDataExtractor.Data.csproj" />
   </ItemGroup>
 
 </Project>
