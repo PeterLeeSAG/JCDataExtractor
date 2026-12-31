@@ -42,6 +42,28 @@ namespace JCDataExtractor.Application
             : MissingData.Count > 0 ? "Partial" : "Complete";
     }
 
+    /// <summary>Options for an import run.</summary>
+    public class ImportOptions
+    {
+        /// <summary>
+        /// Stopper (pause) applied after each dataset batch fetched from the
+        /// HKJC website, so an import does not fire requests back-to-back.
+        /// Set to <see cref="TimeSpan.Zero"/> to disable.
+        /// </summary>
+        public TimeSpan BatchDelay { get; set; } = TimeSpan.FromMilliseconds(500);
+
+        public static ImportOptions Default => new();
+
+        internal void Validate()
+        {
+            if (BatchDelay < TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(BatchDelay), BatchDelay, "Batch delay cannot be negative.");
+            }
+        }
+    }
+
     /// <summary>One dataset step reported while an import runs.</summary>
     public record ImportProgress(string Dataset, bool Succeeded, string? Detail = null);
 }

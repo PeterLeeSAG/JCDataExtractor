@@ -15,8 +15,11 @@ namespace JCDataExtractor.Application
             DateTime raceDate,
             string course,
             IProgress<ImportProgress>? progress = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            ImportOptions? options = null)
         {
+            options ??= ImportOptions.Default;
+            options.Validate();
             course = course.Trim().ToUpperInvariant();
             var snapshot = new MeetingSnapshot
             {
@@ -54,6 +57,16 @@ namespace JCDataExtractor.Application
                     snapshot.MissingData.Add($"{name}: {exception.Message}");
                     progress?.Report(new ImportProgress(name, false, exception.Message));
                     return null;
+                }
+                finally
+                {
+                    // Stopper: pause after each batch so requests to the
+                    // HKJC website are never fired back-to-back. The pause
+                    // is cancellation-aware, so Stop interrupts it at once.
+                    if (options.BatchDelay > TimeSpan.Zero)
+                    {
+                        await Task.Delay(options.BatchDelay, cancellationToken);
+                    }
                 }
             }
 
@@ -140,8 +153,12 @@ namespace JCDataExtractor.Application
 
         /// <summary>Search forward for the next published race meeting.</summary>
         public async Task<(DateTime Date, string Course)?> FindNextRaceMeetingAsync(
-            DateTime fromDate, string preferredCourse)
+            DateTime fromDate, string preferredCourse,
+            ImportOptions? options = null,
+            CancellationToken cancellationToken = default)
         {
+            options ??= ImportOptions.Default;
+            options.Validate();
             var courses = preferredCourse is "ST" or "HV"
                 ? new[] { preferredCourse }
                 : new[] { "ST", "HV" };
@@ -161,6 +178,12 @@ namespace JCDataExtractor.Application
                         exception is HkjcNoInformationException || exception is HttpRequestException)
                     {
                         // Keep searching for the next published race card.
+                    }
+
+                    // Stopper between probe batches, same as the import.
+                    if (options.BatchDelay > TimeSpan.Zero)
+                    {
+                        await Task.Delay(options.BatchDelay, cancellationToken);
                     }
                 }
             }

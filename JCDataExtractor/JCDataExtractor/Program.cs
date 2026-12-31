@@ -47,10 +47,24 @@ if (course is not ("ST" or "HV"))
     return 64;
 }
 
+// Stopper (pause) after each dataset batch fetched from the HKJC website.
+var batchDelayMs = 500;
+if (options.TryGetValue("--delay-ms", out var delayValue) &&
+    (!int.TryParse(delayValue, out batchDelayMs) || batchDelayMs < 0))
+{
+    Console.Error.WriteLine($"Invalid --delay-ms '{delayValue}': expected a non-negative integer.");
+    PrintUsage();
+    return 64;
+}
+
+var importOptions = new ImportOptions
+{
+    BatchDelay = TimeSpan.FromMilliseconds(batchDelayMs)
+};
 var importService = new MeetingImportService();
 if (!options.ContainsKey("--date"))
 {
-    var found = await importService.FindNextRaceMeetingAsync(raceDate, course);
+    var found = await importService.FindNextRaceMeetingAsync(raceDate, course, importOptions);
     if (found != null)
     {
         raceDate = found.Value.Date;
@@ -60,7 +74,7 @@ if (!options.ContainsKey("--date"))
 
 try
 {
-    var snapshot = await importService.ImportAsync(raceDate, course);
+    var snapshot = await importService.ImportAsync(raceDate, course, options: importOptions);
 
     var outputPath = options.TryGetValue("--output", out var explicitOutput)
         ? explicitOutput
@@ -97,7 +111,7 @@ catch (Exception exception) when (
 static void PrintUsage()
 {
     Console.Error.WriteLine(
-        "Usage: JCDataExtractor [--date yyyy-MM-dd] [--course ST|HV] [--output path] [--help]");
+        "Usage: JCDataExtractor [--date yyyy-MM-dd] [--course ST|HV] [--output path] [--delay-ms 500] [--help]");
     Console.Error.WriteLine(
         "Without --date, the next published race meeting is used. " +
         "Exit codes: 0 complete, 2 partial snapshot, 1 failure, 64 bad arguments.");
@@ -112,7 +126,7 @@ static Dictionary<string, string> ParseArguments(string[] arguments)
 {
     var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "--date", "--course", "--output"
+        "--date", "--course", "--output", "--delay-ms"
     };
     var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     for (var i = 0; i < arguments.Length; i++)

@@ -77,6 +77,21 @@ namespace JCDataExtractor.Services.Tests
         }
 
         [TestMethod()]
+        public void ImportOptionsDefaultStopperIs500Ms()
+        {
+            Assert.AreEqual(TimeSpan.FromMilliseconds(500), ImportOptions.Default.BatchDelay);
+        }
+
+        [TestMethod()]
+        public async Task ImportRejectsNegativeBatchDelay()
+        {
+            var service = new MeetingImportService();
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+                service.ImportAsync(DateTime.Today, "HV",
+                    options: new ImportOptions { BatchDelay = TimeSpan.FromMilliseconds(-1) }));
+        }
+
+        [TestMethod()]
         public void SnapshotStatusReflectsMissingData()
         {
             var snapshot = SampleSnapshot();
