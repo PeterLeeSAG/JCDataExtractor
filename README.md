@@ -81,7 +81,14 @@ same per-batch stopper and Stop button as the import. Phase 3 adds
 Analysis over imported snapshots: draw bias, jockey/trainer combos,
 favourite performance, rating movement and odds movement (first vs
 last capture of a meeting), with course/distance filters, sample
-sizes, ROI at final odds, and CSV export. Imported snapshots are stored
+sizes, ROI at final odds, and CSV export. Phase 4 adds automation and
+SQL Server storage: set `ConnectionStrings:JCDataExtractor` to store
+import runs in SQL Server via Dapper (`dbo.ImportRun`, created
+automatically; see `JCDataExtractor.Data/CreateImportRunTable.sql`),
+otherwise JSON files are used. Scheduled imports are off by default;
+set `ScheduledImport:Enabled=true` for a daily next-meeting import
+(07:00) and post-race results refresh (23:30), with the same per-batch
+stopper. The Settings page shows storage mode and schedule status. Imported snapshots are stored
 as JSON files under `JCDataExtractor.Web/data/snapshots/` (configurable
 via `SnapshotDirectory` in `appsettings.json`) behind an
 `ISnapshotStore` interface, so a Dapper/SQL Server store can replace the

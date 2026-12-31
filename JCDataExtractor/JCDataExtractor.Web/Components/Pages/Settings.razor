@@ -1,0 +1,71 @@
+@page "/settings"
+@inject IConfiguration Configuration
+@inject ISnapshotStore Store
+@inject ScheduledImportStatus Status
+@inject Microsoft.Extensions.Options.IOptions<ScheduledImportOptions> ScheduledOptions
+
+<PageTitle>Settings · JCDataExtractor</PageTitle>
+<h1>Settings</h1>
+<p class="sub">Read-only view of <code>appsettings.json</code> — edit the file and restart to change.</p>
+
+<div class="grid">
+    <div class="card">
+        <div class="lab">Storage</div>
+        @if (Store is JCDataExtractor.Data.SqlSnapshotStore)
+        {
+            <div class="big">SQL Server</div>
+            <p>Dapper store, <code>dbo.ImportRun</code> table<br />
+               <small>Connection string from ConnectionStrings:JCDataExtractor (not shown).</small></p>
+        }
+        else
+        {
+            <div class="big">JSON files</div>
+            <p><code>@Configuration["SnapshotDirectory"]</code><br />
+               <small>Set ConnectionStrings:JCDataExtractor to switch to SQL Server (Dapper).</small></p>
+        }
+        <p>@_runCount import runs stored</p>
+    </div>
+    <div class="card">
+        <div class="lab">Scheduled imports</div>
+        @if (ScheduledOptions.Value.Enabled)
+        {
+            <div class="big">Enabled</div>
+            <p>Next meeting daily @ScheduledOptions.Value.NextMeetingTime ·
+               results refresh daily @ScheduledOptions.Value.ResultsRefreshTime<br />
+               Stopper @ScheduledOptions.Value.BatchDelayMs ms between batches</p>
+            @if (Status.NextRun != null)
+            {
+                <p>Next run: <b>@Status.NextRun.Kind</b> at @Status.NextRun.At.ToString("d MMM HH:mm")</p>
+            }
+        }
+        else
+        {
+            <div class="big">Disabled</div>
+            <p>Set <code>ScheduledImport:Enabled</code> to true to import automatically:
+               next meeting daily @ScheduledOptions.Value.NextMeetingTime,
+               results refresh daily @ScheduledOptions.Value.ResultsRefreshTime,
+               stopper @ScheduledOptions.Value.BatchDelayMs ms.</p>
+        }
+        @if (Status.LastRunAt != null)
+        {
+            <p>Last run: @Status.LastRunKind at @Status.LastRunAt.Value.ToString("d MMM HH:mm")<br />
+               <small>@Status.LastResult</small></p>
+        }
+    </div>
+</div>
+
+@code {
+    private int _runCount;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _runCount = (await Store.ListAsync()).Count;
+        }
+        catch (Exception)
+        {
+            _runCount = -1;
+        }
+    }
+}

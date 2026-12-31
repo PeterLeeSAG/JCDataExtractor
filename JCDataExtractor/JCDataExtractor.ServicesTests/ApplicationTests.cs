@@ -186,6 +186,21 @@ namespace JCDataExtractor.Services.Tests
         }
 
         [TestMethod()]
+        public void ScheduleCalculatorPicksNextDailyRun()
+        {
+            var now = new DateTimeOffset(2026, 12, 31, 8, 0, 0, TimeSpan.FromHours(8));
+            var options = new ScheduledImportOptions();
+            var next = ScheduleCalculator.NextRun(now, options);
+            Assert.AreEqual("results-refresh", next.Kind);
+            Assert.AreEqual(new DateTimeOffset(2026, 12, 31, 23, 30, 0, TimeSpan.FromHours(8)), next.At);
+
+            var afterMidnight = new DateTimeOffset(2027, 1, 1, 0, 30, 0, TimeSpan.FromHours(8));
+            next = ScheduleCalculator.NextRun(afterMidnight, options);
+            Assert.AreEqual("next-meeting", next.Kind);
+            Assert.AreEqual(new DateTimeOffset(2027, 1, 1, 7, 0, 0, TimeSpan.FromHours(8)), next.At);
+        }
+
+        [TestMethod()]
         public void SnapshotStatusReflectsMissingData()
         {
             var snapshot = SampleSnapshot();
