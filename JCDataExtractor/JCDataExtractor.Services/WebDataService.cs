@@ -21,8 +21,13 @@ namespace JCDataExtractor.Services
         private const string BaseUrl = "https://racing.hkjc.com";
         private const int MaxRecordPages = 100;
         private static readonly HttpClient HttpClient;
-        private static readonly object HorseListLock = new();
+        private static readonly SemaphoreSlim HorseListSemaphore = new(1, 1);
         private static List<Horse>? horseListCache;
+
+        // Known HKJC going values, longest first so regex alternation prefers
+        // "GOOD TO FIRM" over "GOOD".
+        internal const string GoingValues =
+            "GOOD TO FIRM|GOOD TO YIELDING|YIELDING TO SOFT|WET SLOW|WET FAST|GOOD|YIELDING|SOFT|HEAVY|FAST";
 
         static WebDataService()
         {
@@ -62,14 +67,150 @@ namespace JCDataExtractor.Services
 
             var document = new HtmlDocument();
             document.LoadHtml(html);
-            var text = NormalizeText(document.DocumentNode.InnerText);
-            if (text.Contains("沒有相關資料", StringComparison.Ordinal) ||
-                text.Contains("No information", StringComparison.OrdinalIgnoreCase))
+            if (IsNoInformationDocument(document))
             {
                 throw new HkjcNoInformationException($"HKJC has no information for {url}");
             }
 
             return document;
+        }
+
+        /// <summary>
+        /// True only when the page itself is a "no information" page. A mere
+        /// mention of the phrase in a footer/section of an otherwise data-bearing
+        /// page must not discard the whole page (review #19): downstream parsers
+        /// throw their own no-data exception when nothing usable is present.
+        /// </summary>
+        internal static bool IsNoInformationDocument(HtmlDocument document)
+        {
+            var text = NormalizeText(document.DocumentNode.InnerText);
+            var hasPhrase = text.Contains("沒有相關資料", StringComparison.Ordinal) ||
+                            text.Contains("No information", StringComparison.OrdinalIgnoreCase);
+            if (!hasPhrase)
+            {
+                return false;
+            }
+
+            // Phrase as the page title / a heading: a genuine no-information page.
+            foreach (var node in document.DocumentNode.SelectNodes("//title|//h1|//h2") ??
+                                 new HtmlNodeCollection(null))
+            {
+                var heading = NormalizeText(node.InnerText);
+                if (heading.Contains("沒有相關資料", StringComparison.Ordinal) ||
+                    heading.Contains("No information", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            // Data-bearing page that merely mentions the phrase somewhere:
+            // tables with rows linking to racing entities mean real content.
+            var hasDataTable = (document.DocumentNode.SelectNodes("//table") ??
+                                new HtmlNodeCollection(null))
+                .Any(table => (table.SelectNodes(".//tr")?.Count ?? 0) >= 2 &&
+                              (table.SelectNodes(".//a[@href]") ?? new HtmlNodeCollection(null))
+                                  .Any(link =>
+                                  {
+                                      var href = link.GetAttributeValue("href", string.Empty);
+                                      return href.Contains("horseid", StringComparison.OrdinalIgnoreCase) ||
+                                             href.Contains("jockeyid", StringComparison.OrdinalIgnoreCase) ||
+                                             href.Contains("trainerid", StringComparison.OrdinalIgnoreCase) ||
+                                             href.Contains("racecard", StringComparison.OrdinalIgnoreCase) ||
+                                             href.Contains("localresults", StringComparison.OrdinalIgnoreCase);
+                                  }));
+            if (hasDataTable)
+            {
+                return false;
+            }
+
+            // Otherwise treat as no-information only when little content remains
+            // once chrome (header/footer/nav/scripts) is removed.
+            var clone = new HtmlDocument();
+            clone.LoadHtml(document.DocumentNode.OuterHtml);
+            foreach (var chrome in clone.DocumentNode
+                         .SelectNodes("//header|//footer|//nav|//script|//style") ??
+                     new HtmlNodeCollection(null))
+            {
+                chrome.Remove();
+            }
+
+            return NormalizeText(clone.DocumentNode.InnerText).Length < 1000;
+        }
+
+        /// <summary>Validate/normalize a racecourse code; empty defaults to ST (review #32).</summary>
+        internal static string NormalizeCourse(string? raceCourse)
+        {
+            var course = raceCourse?.Trim().ToUpperInvariant() ?? string.Empty;
+            course = course switch
+            {
+                "" => "ST",
+                "S1" or "STT" => "ST",
+                "V" or "HV1" => "HV",
+                _ => course
+            };
+            if (course is not ("ST" or "HV"))
+            {
+                throw new ArgumentException(
+                    $"Racecourse must be ST or HV, got '{raceCourse}'.", nameof(raceCourse));
+            }
+
+            return course;
+        }
+
+        internal static void ValidateRaceNo(int raceNo)
+        {
+            if (raceNo is < 1 or > 12)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(raceNo), raceNo, "Race number must be between 1 and 12.");
+            }
+        }
+
+        internal static void ValidatePageId(int pageID)
+        {
+            if (pageID < 1)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(pageID), pageID, "Page number must be at least 1.");
+            }
+        }
+
+        /// <summary>Extract the first dd/MM/yyyy-style date embedded in text (review #29).</summary>
+        internal static DateTime ExtractDate(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return default;
+            }
+
+            var match = Regex.Match(value, @"\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}/\d{1,2}/\d{4}");
+            return match.Success ? ParseDate(match.Value) : default;
+        }
+
+        /// <summary>True for scratched/withdrawn runner statuses (review #31).</summary>
+        internal static bool IsScratchedStatus(string? status)
+        {
+            return !string.IsNullOrWhiteSpace(status) &&
+                   (status.Contains("scratch", StringComparison.OrdinalIgnoreCase) ||
+                    status.Contains("withdraw", StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// Prefer the HK_yyyy_Xnnn horse id format used by the HTML pages so
+        /// GraphQL and HTML paths agree within one snapshot (review #31).
+        /// </summary>
+        internal static string NormalizeHorseId(string? id, string? code)
+        {
+            static bool LooksLikeHorseId(string? value) =>
+                !string.IsNullOrWhiteSpace(value) &&
+                Regex.IsMatch(value.Trim(), @"^HK_\d{4}_[A-Za-z]\d+$", RegexOptions.IgnoreCase);
+
+            if (LooksLikeHorseId(id))
+            {
+                return id!.Trim();
+            }
+
+            return LooksLikeHorseId(code) ? code!.Trim() : (id ?? string.Empty).Trim();
         }
 
         private static string NormalizeText(string? value)
@@ -91,7 +232,12 @@ namespace JCDataExtractor.Services
 
         private static Uri ResolveUrl(string href)
         {
-            if (Uri.TryCreate(href, UriKind.Absolute, out var absolute))
+            // Only http(s) counts as absolute: on Linux a root-relative href
+            // like "/en-us/...?jockeyid=ABC" otherwise parses as a file://
+            // URI and its query string is lost, emptying every extracted id.
+            if (Uri.TryCreate(href, UriKind.Absolute, out var absolute) &&
+                (absolute.Scheme == Uri.UriSchemeHttp ||
+                 absolute.Scheme == Uri.UriSchemeHttps))
             {
                 return absolute;
             }
@@ -493,6 +639,92 @@ namespace JCDataExtractor.Services
             return result;
         }
 
+        /// <summary>
+        /// Nearest heading-like text preceding a table in document order,
+        /// searching backwards outside other tables. Pairing headings with
+        /// tables by position instead of by index prevents one missing/extra
+        /// table from mislabelling every subsequent race/batch (review #21).
+        /// </summary>
+        internal static Match? FindPrecedingHeading(HtmlNode table, string pattern)
+        {
+            var nodes = table.OwnerDocument.DocumentNode.Descendants().ToList();
+            var tableIndex = nodes.IndexOf(table);
+            var ancestors = new HashSet<HtmlNode>(table.Ancestors());
+            if (tableIndex < 0)
+            {
+                return null;
+            }
+
+            for (var i = tableIndex - 1; i >= 0; i--)
+            {
+                var node = nodes[i];
+                // The heading must sit between the previous table and this
+                // one; searching further back would pair stale headings.
+                if (node.Name == "table" && !ancestors.Contains(node))
+                {
+                    break;
+                }
+
+                if (node.NodeType != HtmlNodeType.Element ||
+                    node.Name is "tr" or "td" or "th" or "script" or "style")
+                {
+                    continue;
+                }
+
+                // Skip ancestors of the table itself (their text includes it).
+                if (ancestors.Contains(node))
+                {
+                    continue;
+                }
+
+                var text = NormalizeText(node.InnerText);
+                if (text.Length == 0 || text.Length > 500)
+                {
+                    continue;
+                }
+
+                var match = Regex.Match(text, pattern, RegexOptions.IgnoreCase);
+                if (match.Success)
+                {
+                    return match;
+                }
+            }
+
+            return null;
+        }
+
+        internal static bool HasPrecedingStandbyHeading(HtmlNode table)
+        {
+            return FindPrecedingHeading(table, @"Stand-by Starter|後備馬匹") != null;
+        }
+
+        /// <summary>
+        /// Hot-draw percentages from labelled/header text only, decimals kept
+        /// (review #34). Returns up to three values (W, P, F).
+        /// </summary>
+        internal static List<string> ParseHotPercents(string headerText)
+        {
+            var result = new List<string>();
+            foreach (var label in new[] { @"\bW(?:in)?\b", @"\bP(?:lace)?\b", @"\bF(?:irst\s*4)?\b" })
+            {
+                var match = Regex.Match(headerText,
+                    label + @"[^%]{0,30}?(\d+(?:\.\d+)?)\s*%", RegexOptions.IgnoreCase);
+                result.Add(match.Success ? match.Groups[1].Value + "%" : string.Empty);
+            }
+
+            if (result.All(string.IsNullOrEmpty))
+            {
+                var percents = Regex.Matches(headerText, @"(\d+(?:\.\d+)?)\s*%")
+                    .Cast<Match>().Select(match => match.Groups[1].Value + "%").ToList();
+                for (var i = 0; i < result.Count && i < percents.Count; i++)
+                {
+                    result[i] = percents[i];
+                }
+            }
+
+            return result;
+        }
+
         private static string Cell(HtmlNode[] cells, Dictionary<string, int> headers, string key, int fallback = -1)
         {
             var index = headers.TryGetValue(key, out var mapped) ? mapped : fallback;
@@ -519,7 +751,8 @@ namespace JCDataExtractor.Services
 
         public static async Task<RaceCard> GetRaceCard(DateTime raceDate, string raceCourse, int raceNo)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
+            var course = NormalizeCourse(raceCourse);
+            ValidateRaceNo(raceNo);
             var date = raceDate.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
             var url = $"{BaseUrl}/en-us/local/information/racecard?RaceDate={date}&Racecourse={course}&RaceNo={raceNo}";
             var document = await GetDocumentAsync(url);
@@ -721,9 +954,10 @@ namespace JCDataExtractor.Services
                     RegexOptions.IgnoreCase);
                 card.courseType = surfaceMatch.Success ? NormalizeText(surfaceMatch.Groups[1].Value) : string.Empty;
             }
-            var goingMatch = Regex.Match(bodyText, @"(?:Going:\s*)([^,]+)|(?:場地狀況:\s*)([^,]+)", RegexOptions.IgnoreCase);
+            var goingMatch = Regex.Match(bodyText,
+                $@"(?:Going|場地狀況)\s*:\s*({GoingValues})", RegexOptions.IgnoreCase);
             card.going = goingMatch.Success
-                ? NormalizeText(goingMatch.Groups[1].Success ? goingMatch.Groups[1].Value : goingMatch.Groups[2].Value)
+                ? NormalizeText(goingMatch.Groups[1].Value)
                 : string.Empty;
             var classMatch = Regex.Match(bodyText, @"(?:Class\s*([0-9A-Za-z-]+)|第([一二三四五六]+\s*班))", RegexOptions.IgnoreCase);
             card.raceClass = classMatch.Success
@@ -758,22 +992,27 @@ namespace JCDataExtractor.Services
 
         public static async Task<List<RaceCard>> GetRaceCardsForMeeting(DateTime raceDate, string raceCourse)
         {
+            var course = NormalizeCourse(raceCourse);
             var cards = new List<RaceCard>();
+            // Do not stop at the first missing race: a gap or a transient
+            // failure on one race must not silently drop every later race
+            // (review #18). Meetings have at most 12 races.
             for (var raceNo = 1; raceNo <= 12; raceNo++)
             {
                 try
                 {
-                    cards.Add(await GetRaceCard(raceDate, raceCourse, raceNo));
+                    cards.Add(await GetRaceCard(raceDate, course, raceNo));
                 }
-                catch (HkjcNoInformationException)
+                catch (Exception exception) when (
+                    exception is HkjcNoInformationException || exception is HttpRequestException)
                 {
-                    break;
+                    // Missing/unpublished race or transient failure; keep probing.
                 }
             }
 
             if (cards.Count == 0)
             {
-                throw new HkjcNoInformationException($"HKJC returned no race cards for {raceDate:yyyy/MM/dd} at {raceCourse}");
+                throw new HkjcNoInformationException($"HKJC returned no race cards for {raceDate:yyyy/MM/dd} at {course}");
             }
 
             return cards;
@@ -783,29 +1022,31 @@ namespace JCDataExtractor.Services
         {
             var url = $"{BaseUrl}/en-us/local/information/draw";
             var document = await GetDocumentAsync(url);
-            var result = new List<DrawStats>();
+            var byRace = new Dictionary<int, DrawStats>();
 
             foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
             {
-                var tableText = NormalizeText(table.InnerText);
-                var raceMatch = Regex.Match(tableText, @"(?:Race\s*|第\s*)(\d+)(?:\s*場)?");
+                // Race number from the heading/first row, not the first "Race N"
+                // anywhere in the table body (review #34).
+                var heading = FindPrecedingHeading(table, @"(?:Race\s*|第\s*)(\d+)(?:\s*場)?");
+                var firstRowText = NormalizeText(
+                    (table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
+                        .FirstOrDefault()?.InnerText);
+                var raceMatch = heading ?? Regex.Match(firstRowText, @"(?:Race\s*|第\s*)(\d+)(?:\s*場)?");
                 var raceNo = raceMatch.Success ? ParseInt(raceMatch.Groups[1].Value) : 0;
                 if (raceNo == 0)
                 {
                     continue;
                 }
 
+                // Header text = rows before the first data row; courseInfo and
+                // hot percents come from there, not the whole table text.
+                var headerRows = new List<string>();
                 var draw = new DrawStats
                 {
                     raceNo = raceNo,
-                    courseInfo = tableText,
                     DrawDetails = new List<DrawDetail>()
                 };
-
-                var hotPercents = Regex.Matches(tableText, @"(\d+)%").Cast<Match>().Select(match => match.Value).ToList();
-                draw.hotPercentW = hotPercents.ElementAtOrDefault(0) ?? string.Empty;
-                draw.hotPercentP = hotPercents.ElementAtOrDefault(1) ?? string.Empty;
-                draw.hotPercentF = hotPercents.ElementAtOrDefault(2) ?? string.Empty;
 
                 var headers = FindHeaderRow(table);
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
@@ -813,39 +1054,64 @@ namespace JCDataExtractor.Services
                     var cells = DirectCells(row);
                     if (cells.Length < 10)
                     {
+                        if (draw.DrawDetails.Count == 0)
+                        {
+                            headerRows.Add(NormalizeText(row.InnerText));
+                        }
                         continue;
                     }
 
                     var drawText = Cell(cells, headers, "draw", 0);
                     if (!int.TryParse(Regex.Match(drawText, @"\d+")?.Value, out var drawNumber))
                     {
+                        if (draw.DrawDetails.Count == 0)
+                        {
+                            headerRows.Add(NormalizeText(row.InnerText));
+                        }
                         continue;
                     }
 
                     draw.DrawDetails.Add(new DrawDetail
                     {
                         draw = drawNumber,
-                        runners = ParseInt(Text(cells[1]))
+                        runners = ParseInt(Text(cells[1])),
+                        win = ParseInt(Text(cells.ElementAtOrDefault(2))),
+                        second = ParseInt(Text(cells.ElementAtOrDefault(3))),
+                        third = ParseInt(Text(cells.ElementAtOrDefault(4))),
+                        forth = ParseInt(Text(cells.ElementAtOrDefault(5))),
+                        percentW = ParseDouble(Text(cells.ElementAtOrDefault(6))),
+                        percentQ = ParseDouble(Text(cells.ElementAtOrDefault(7))),
+                        percentP = ParseDouble(Text(cells.ElementAtOrDefault(8))),
+                        percentF = ParseDouble(Text(cells.ElementAtOrDefault(9)))
                     });
-
-                    var detail = draw.DrawDetails.Last();
-                    detail.win = ParseInt(Text(cells.ElementAtOrDefault(2)));
-                    detail.second = ParseInt(Text(cells.ElementAtOrDefault(3)));
-                    detail.third = ParseInt(Text(cells.ElementAtOrDefault(4)));
-                    detail.forth = ParseInt(Text(cells.ElementAtOrDefault(5)));
-                    detail.percentW = ParseInt(Text(cells.ElementAtOrDefault(6)));
-                    detail.percentQ = ParseInt(Text(cells.ElementAtOrDefault(7)));
-                    detail.percentP = ParseInt(Text(cells.ElementAtOrDefault(8)));
-                    detail.percentF = ParseInt(Text(cells.ElementAtOrDefault(9)));
                 }
 
-                if (draw.DrawDetails.Count > 0 &&
-                    !result.Any(existing => existing.raceNo == draw.raceNo))
+                if (draw.DrawDetails.Count == 0)
                 {
-                    result.Add(draw);
+                    continue;
+                }
+
+                draw.DrawDetails = draw.DrawDetails
+                    .GroupBy(detail => detail.draw)
+                    .Select(group => group.OrderByDescending(detail => detail.runners).First())
+                    .OrderBy(detail => detail.draw)
+                    .ToList();
+                var headerText = string.Join(" ", headerRows.Where(text => text.Length > 0));
+                draw.courseInfo = headerText;
+                var hotPercents = ParseHotPercents(headerText);
+                draw.hotPercentW = hotPercents.ElementAtOrDefault(0) ?? string.Empty;
+                draw.hotPercentP = hotPercents.ElementAtOrDefault(1) ?? string.Empty;
+                draw.hotPercentF = hotPercents.ElementAtOrDefault(2) ?? string.Empty;
+
+                // Keep the most complete table per race, not the first (review #34).
+                if (!byRace.TryGetValue(raceNo, out var existing) ||
+                    draw.DrawDetails.Count > existing.DrawDetails.Count)
+                {
+                    byRace[raceNo] = draw;
                 }
             }
 
+            var result = byRace.Values.OrderBy(draw => draw.raceNo).ToList();
             if (result.Count == 0)
             {
                 throw new HkjcNoInformationException("HKJC returned no draw statistics.");
@@ -911,18 +1177,16 @@ query rw_GetJockeyRanking($season: String) {
                 var jockeyId = GetJsonString(jockey, "id");
                 var jockeyName = GetJsonString(jockey, "name_en");
                 if (string.IsNullOrWhiteSpace(jockeyId) ||
-                    string.IsNullOrWhiteSpace(jockeyName) ||
-                    !TryGetJsonProperty(jockey, "ssnStat", out var stats) ||
-                    stats.ValueKind != JsonValueKind.Array)
+                    string.IsNullOrWhiteSpace(jockeyName))
                 {
                     continue;
                 }
 
-                var allStats = FindAllVenueStats(stats);
-                if (allStats.ValueKind == JsonValueKind.Undefined)
-                {
-                    continue;
-                }
+                // Persons with no season stats stay in the ranking with zero
+                // counts instead of vanishing (review #16).
+                var allStats = TryGetJsonProperty(jockey, "ssnStat", out var stats)
+                    ? FindAllVenueStats(stats)
+                    : default;
 
                 result.Add(new JockeyRaceRow
                 {
@@ -1004,18 +1268,14 @@ query rw_GetTrainerRanking($season: String) {
                 var trainerId = GetJsonString(trainer, "id");
                 var trainerName = GetJsonString(trainer, "name_en");
                 if (string.IsNullOrWhiteSpace(trainerId) ||
-                    string.IsNullOrWhiteSpace(trainerName) ||
-                    !TryGetJsonProperty(trainer, "ssnStat", out var stats) ||
-                    stats.ValueKind != JsonValueKind.Array)
+                    string.IsNullOrWhiteSpace(trainerName))
                 {
                     continue;
                 }
 
-                var allStats = FindAllVenueStats(stats);
-                if (allStats.ValueKind == JsonValueKind.Undefined)
-                {
-                    continue;
-                }
+                var allStats = TryGetJsonProperty(trainer, "ssnStat", out var stats)
+                    ? FindAllVenueStats(stats)
+                    : default;
 
                 result.Add(new TrainerRaceRow
                 {
@@ -1126,15 +1386,24 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 throw new HkjcNoInformationException("HKJC returned no racing season period.");
             }
 
-            var periodList = periods.EnumerateArray().ToArray();
+            // Order by start date (newest first) instead of assuming the API
+            // returns periods in that order (review #15).
+            var periodList = periods.EnumerateArray()
+                .OrderByDescending(period => ExtractDate(GetJsonString(period, "startDate")))
+                .ToArray();
             if (periodList.Length == 0)
             {
                 throw new HkjcNoInformationException("HKJC returned no racing season period.");
             }
 
-            var index = season.Equals("Previous", StringComparison.OrdinalIgnoreCase) && periodList.Length > 1
-                ? 1
-                : 0;
+            var wantsPrevious = season.Equals("Previous", StringComparison.OrdinalIgnoreCase);
+            if (wantsPrevious && periodList.Length < 2)
+            {
+                throw new HkjcNoInformationException(
+                    "HKJC returned no previous racing season period.");
+            }
+
+            var index = wantsPrevious ? 1 : 0;
             var code = GetJsonString(periodList[index], "code");
             if (string.IsNullOrWhiteSpace(code))
             {
@@ -1144,16 +1413,15 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             return code;
         }
 
-        private static JsonElement FindAllVenueStats(JsonElement stats)
+        internal static JsonElement FindAllVenueStats(JsonElement stats)
         {
-            JsonElement fallback = default;
+            if (stats.ValueKind != JsonValueKind.Array)
+            {
+                return default;
+            }
+
             foreach (var stat in stats.EnumerateArray())
             {
-                if (fallback.ValueKind == JsonValueKind.Undefined)
-                {
-                    fallback = stat;
-                }
-
                 var track = GetJsonString(stat, "trk");
                 var venue = GetJsonString(stat, "ven");
                 if (track.Equals("ALL", StringComparison.OrdinalIgnoreCase) &&
@@ -1163,7 +1431,9 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 }
             }
 
-            return fallback;
+            // No ALL/ALL row: report none instead of presenting one venue's
+            // stats as the total (review #16).
+            return default;
         }
 
         /// <summary>TryGetProperty that returns false instead of throwing on non-object elements.</summary>
@@ -1212,11 +1482,23 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             return ParseInt(property.ValueKind == JsonValueKind.String ? property.GetString() : string.Empty);
         }
 
-        private static string NormalizeSeason(string seasonType)
+        internal static string NormalizeSeason(string? seasonType)
         {
-            return seasonType?.Trim().Equals("Previous", StringComparison.OrdinalIgnoreCase) == true
-                ? "Previous"
-                : "Current";
+            var season = seasonType?.Trim() ?? string.Empty;
+            if (season.Length == 0 ||
+                season.Equals("Current", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Current";
+            }
+
+            if (season.Equals("Previous", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Previous";
+            }
+
+            // A typo must not silently return current-season data (review #15).
+            throw new ArgumentException(
+                $"Season must be Current or Previous, got '{seasonType}'.", nameof(seasonType));
         }
 
         public static async Task<Tuple<Horse, bool>> GetHorseRecord(string horseID)
@@ -1321,22 +1603,61 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                     ? record.index.ToString(CultureInfo.InvariantCulture)
                     : record.raceURL);
 
-            var sameSireLinks = document.DocumentNode.SelectNodes("//select//option[@value]");
-            if (sameSireLinks != null)
-            {
-                info.sameSire = sameSireLinks
-                    .Select(option => new HorseItem
-                    {
-                        horseID = option.GetAttributeValue("value", string.Empty),
-                        horseName = NormalizeText(option.InnerText)
-                    })
-                    .Where(item => !string.IsNullOrWhiteSpace(item.horseID))
-                    .ToList();
-            }
+            info.sameSire = ParseSameSireOptions(document, horseID);
 
             result.info = info;
-            var found = !string.IsNullOrWhiteSpace(result.name) || info.currentRating > 0;
+            // A generic site title alone does not mean the horse was found
+            // (review #33); require a real name plus some horse data.
+            var found = !string.IsNullOrWhiteSpace(result.name) &&
+                        !result.name.Equals("The Hong Kong Jockey Club", StringComparison.OrdinalIgnoreCase) &&
+                        !result.name.Contains("Hong Kong Jockey Club", StringComparison.OrdinalIgnoreCase) &&
+                        (info.currentRating > 0 ||
+                         !string.IsNullOrWhiteSpace(info.countryOrigin) ||
+                         !string.IsNullOrWhiteSpace(info.trainer) ||
+                         result.horseFormRecords.Count > 0);
             return new Tuple<Horse, bool>(result, found);
+        }
+
+        /// <summary>
+        /// Options from the same-sire dropdown only — not every &lt;select&gt; on
+        /// the page (review #33). A select qualifies when its name/id/class or
+        /// its preceding label mentions sire/同父.
+        /// </summary>
+        internal static List<HorseItem> ParseSameSireOptions(HtmlDocument document, string excludeHorseId)
+        {
+            var items = new List<HorseItem>();
+            foreach (var select in document.DocumentNode.SelectNodes("//select") ??
+                                   new HtmlNodeCollection(null))
+            {
+                var attributes = string.Join(" ",
+                    select.GetAttributeValue("name", string.Empty),
+                    select.GetAttributeValue("id", string.Empty),
+                    select.GetAttributeValue("class", string.Empty));
+                var labelled = attributes.Contains("sire", StringComparison.OrdinalIgnoreCase) ||
+                               FindPrecedingHeading(select, @"Same Sire|同父") != null;
+                if (!labelled)
+                {
+                    continue;
+                }
+
+                foreach (var option in select.SelectNodes(".//option[@value]") ??
+                                       new HtmlNodeCollection(null))
+                {
+                    var horseId = option.GetAttributeValue("value", string.Empty).Trim();
+                    var horseName = NormalizeText(option.InnerText);
+                    if (string.IsNullOrWhiteSpace(horseId) ||
+                        string.IsNullOrWhiteSpace(horseName) ||
+                        horseId.Equals(excludeHorseId, StringComparison.OrdinalIgnoreCase) ||
+                        items.Any(item => item.horseID.Equals(horseId, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        continue;
+                    }
+
+                    items.Add(new HorseItem { horseID = horseId, horseName = horseName });
+                }
+            }
+
+            return items;
         }
 
         private static void MapHorseInfoLabel(HorseInfo info, string label, string value)
@@ -1458,58 +1779,98 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             }
         }
 
+        /// <summary>
+        /// Horse index (id + name) from the A-Z index pages.
+        /// <paramref name="chineseCount"/> is retained for API compatibility:
+        /// when a name contains Chinese characters, only names with that many
+        /// Chinese characters are kept; English index names are unaffected.
+        /// A partial result (any letter page failed) is returned but never
+        /// cached, concurrent callers share one fetch, and every caller gets
+        /// its own copies so mutating them cannot corrupt the cache (#17).
+        /// </summary>
         public static async Task<List<Horse>> GetHorseIDNameList(int chineseCount = 2)
         {
-            lock (HorseListLock)
+            if (chineseCount < 1)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(chineseCount), chineseCount, "Chinese character count must be at least 1.");
+            }
+
+            await HorseListSemaphore.WaitAsync();
+            try
             {
                 if (horseListCache != null)
                 {
-                    return new List<Horse>(horseListCache);
+                    return CloneHorseList(FilterByChineseCount(horseListCache, chineseCount));
                 }
-            }
 
-            var horses = new List<Horse>();
-            foreach (var index in Enumerable.Range(0, 26).Select(number => (char)('A' + number)))
-            {
-                var url = $"{BaseUrl}/en-us/local/information/selecthorsebychar?ordertype={index}";
-                try
+                var horses = new List<Horse>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var complete = true;
+                foreach (var index in Enumerable.Range(0, 26).Select(number => (char)('A' + number)))
                 {
-                    var document = await GetDocumentAsync(url);
-                    foreach (var link in document.DocumentNode.SelectNodes("//a[@href]") ?? new HtmlNodeCollection(null))
+                    var url = $"{BaseUrl}/en-us/local/information/selecthorsebychar?ordertype={index}";
+                    try
                     {
-                        var href = link.GetAttributeValue("href", string.Empty);
-                        if (!href.Contains("horse", StringComparison.OrdinalIgnoreCase))
+                        var document = await GetDocumentAsync(url);
+                        foreach (var link in document.DocumentNode.SelectNodes("//a[@href]") ??
+                                             new HtmlNodeCollection(null))
                         {
-                            continue;
-                        }
+                            var href = link.GetAttributeValue("href", string.Empty);
+                            if (!href.Contains("horse", StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
 
-                        var horseId = GetQueryValue(href, "horseid");
-                        var name = NormalizeText(link.InnerText);
-                        if (!string.IsNullOrWhiteSpace(horseId) &&
-                            !string.IsNullOrWhiteSpace(name) &&
-                            !horses.Any(horse => horse.id == horseId))
-                        {
-                            horses.Add(new Horse { id = horseId, name = name });
+                            var horseId = GetQueryValue(href, "horseid");
+                            var name = NormalizeText(link.InnerText);
+                            if (!string.IsNullOrWhiteSpace(horseId) &&
+                                !string.IsNullOrWhiteSpace(name) &&
+                                seen.Add(horseId))
+                            {
+                                horses.Add(new Horse { id = horseId, name = name });
+                            }
                         }
                     }
+                    catch (Exception exception) when (
+                        exception is HkjcNoInformationException || exception is HttpRequestException)
+                    {
+                        // Partial list: usable now, but must not be cached forever.
+                        complete = false;
+                    }
                 }
-                catch (HkjcNoInformationException)
+
+                if (horses.Count == 0)
                 {
-                    continue;
+                    throw new HkjcNoInformationException("HKJC returned no horse index entries.");
                 }
-            }
 
-            if (horses.Count == 0)
+                if (complete)
+                {
+                    horseListCache = CloneHorseList(horses);
+                }
+
+                return CloneHorseList(FilterByChineseCount(horses, chineseCount));
+            }
+            finally
             {
-                throw new HkjcNoInformationException("HKJC returned no horse index entries.");
+                HorseListSemaphore.Release();
             }
+        }
 
-            lock (HorseListLock)
+        private static List<Horse> CloneHorseList(IEnumerable<Horse> horses)
+        {
+            return horses.Select(horse => new Horse { id = horse.id, name = horse.name }).ToList();
+        }
+
+        internal static List<Horse> FilterByChineseCount(IEnumerable<Horse> horses, int chineseCount)
+        {
+            return horses.Where(horse =>
             {
-                horseListCache = new List<Horse>(horses);
-            }
-
-            return horses;
+                var count = horse.name.Count(character =>
+                    character is >= '\u4e00' and <= '\u9fff');
+                return count == 0 || count == chineseCount;
+            }).ToList();
         }
 
         public static async Task<List<Horse>> GetAllHorseIDNameList()
@@ -1548,6 +1909,7 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 throw new ArgumentException("Jockey ID is required.", nameof(jockeyID));
             }
 
+            ValidatePageId(pageID);
             var season = NormalizeSeason(seasonType);
             var url = $"{BaseUrl}/en-us/local/information/jockeypastrec?jockeyid={Uri.EscapeDataString(jockeyID)}&season={season}&PageNum={pageID}";
             var document = await GetDocumentAsync(url);
@@ -1632,6 +1994,7 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 throw new ArgumentException("Trainer ID is required.", nameof(trainerID));
             }
 
+            ValidatePageId(pageID);
             var season = NormalizeSeason(seasonType);
             var url = $"{BaseUrl}/en-us/local/information/trainerpastrec?trainerid={Uri.EscapeDataString(trainerID)}&season={season}&PageNum={pageID}";
             var document = await GetDocumentAsync(url);
@@ -1714,7 +2077,8 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
 
         public static async Task<RaceResult> GetRaceResult(DateTime raceDate, string raceCourse, int raceNo)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
+            var course = NormalizeCourse(raceCourse);
+            ValidateRaceNo(raceNo);
             var date = raceDate.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
             var url = $"{BaseUrl}/en-us/local/information/localresults?RaceDate={date}&Racecourse={course}&RaceNo={raceNo}";
             var document = await GetDocumentAsync(url);
@@ -1920,7 +2284,7 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
 
         public static async Task<RaceEntryMeeting> GetRaceEntryMeeting(DateTime raceDate, string raceCourse)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
+            var course = NormalizeCourse(raceCourse);
             var date = raceDate.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
             var url = $"{BaseUrl}/en-us/local/information/entries?RaceDate={date}&Racecourse={course}";
             var document = await GetDocumentAsync(url);
@@ -2032,7 +2396,7 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
 
         public static async Task<JockeyRideSchedule> GetJockeyRideSchedule(DateTime raceDate, string raceCourse)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
+            var course = NormalizeCourse(raceCourse);
             var date = raceDate.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
             var url = $"{BaseUrl}/en-us/local/info/jockeys-rides?racedate={date}";
             var result = new JockeyRideSchedule
@@ -2047,6 +2411,7 @@ query rw_JockeysRides ($dates: [String!]) {
     date
     venueCode
     status
+    totalNumberOfRace
     races {
       no
       claCode
@@ -2143,6 +2508,7 @@ query rw_JockeysRides ($dates: [String!]) {
                 variables = new { dates = new[] { raceDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) } },
                 query = jockeyQuery
             });
+            var graphTotalRaces = 0;
             if (TryGetJsonProperty(graph.RootElement, "data", out var graphData) &&
                 TryGetJsonProperty(graphData, "commonMeetings", out var meetings) &&
                 meetings.ValueKind == JsonValueKind.Array)
@@ -2150,13 +2516,16 @@ query rw_JockeysRides ($dates: [String!]) {
                 foreach (var meeting in meetings.EnumerateArray())
                 {
                     var venue = GetJsonString(meeting, "venueCode");
+                    // Verify venue AND meeting date (review #31).
                     if (!venue.Equals(course, StringComparison.OrdinalIgnoreCase) ||
+                        ExtractDate(GetJsonString(meeting, "date")) != raceDate.Date ||
                         !TryGetJsonProperty(meeting, "races", out var races) ||
                         races.ValueKind != JsonValueKind.Array)
                     {
                         continue;
                     }
 
+                    graphTotalRaces = Math.Max(graphTotalRaces, GetJsonInt(meeting, "totalNumberOfRace"));
                     var rows = new Dictionary<string, JockeyRideRow>(StringComparer.OrdinalIgnoreCase);
                     foreach (var race in races.EnumerateArray())
                     {
@@ -2179,6 +2548,11 @@ query rw_JockeysRides ($dates: [String!]) {
 
                         foreach (var runner in runners.EnumerateArray())
                         {
+                            if (IsScratchedStatus(GetJsonString(runner, "status")))
+                            {
+                                continue;
+                            }
+
                             var jockey = TryGetJsonProperty(runner, "jockey", out var jockeyElement)
                                 ? jockeyElement
                                 : default;
@@ -2202,12 +2576,19 @@ query rw_JockeysRides ($dates: [String!]) {
                                 rows.Add(jockeyId, row);
                             }
 
-                            row.rides.Add(new ScheduledHorse
+                            var scheduledHorse = new ScheduledHorse
                             {
                                 raceNo = raceNo,
-                                horseId = GetJsonString(horse, "id"),
+                                horseId = NormalizeHorseId(
+                                    GetJsonString(horse, "id"), GetJsonString(horse, "code")),
                                 horseName = GetJsonString(horse, "name_en")
-                            });
+                            };
+                            if (!row.rides.Any(ride =>
+                                    ride.raceNo == scheduledHorse.raceNo &&
+                                    ride.horseId == scheduledHorse.horseId))
+                            {
+                                row.rides.Add(scheduledHorse);
+                            }
                         }
                     }
 
@@ -2239,11 +2620,19 @@ query rw_JockeysRides ($dates: [String!]) {
                 }
             }
 
-            if (result.jockeyRows.Count > 0)
+            result.raceHeaders = result.raceHeaders
+                .GroupBy(header => header.raceNo).Select(group => group.First()).ToList();
+            if (result.jockeyRows.Count > 0 &&
+                (graphTotalRaces == 0 || result.raceHeaders.Count >= graphTotalRaces))
             {
                 return result;
             }
 
+            // Partial GraphQL data: fall through to the HTML page instead of
+            // returning an incomplete schedule (review #31).
+            var graphRows = result.jockeyRows;
+            result.jockeyRows = new List<JockeyRideRow>();
+            result.raceHeaders = new List<ScheduledRaceHeader>();
             var document = await GetDocumentAsync(url);
 
             foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
@@ -2324,6 +2713,11 @@ query rw_JockeysRides ($dates: [String!]) {
                 }
             }
 
+            if (result.jockeyRows.Count == 0 && graphRows.Count > 0)
+            {
+                result.jockeyRows = graphRows;
+            }
+
             if (result.jockeyRows.Count == 0)
             {
                 throw new HkjcNoInformationException($"HKJC returned no jockey rides for {date} at {course}");
@@ -2334,7 +2728,7 @@ query rw_JockeysRides ($dates: [String!]) {
 
         public static async Task<TrainerEntrySchedule> GetTrainerEntrySchedule(DateTime raceDate, string raceCourse)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
+            var course = NormalizeCourse(raceCourse);
             var date = raceDate.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
             var url = $"{BaseUrl}/en-us/local/info/trainers-entries?racedate={date}";
             var result = new TrainerEntrySchedule
@@ -2433,6 +2827,7 @@ query rw_TrainersEntries ($dates: [String!]) {
                 variables = new { dates = new[] { raceDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) } },
                 query = trainerQuery
             });
+            var graphTotalRaces = 0;
             if (TryGetJsonProperty(graph.RootElement, "data", out var graphData) &&
                 TryGetJsonProperty(graphData, "commonMeetings", out var meetings) &&
                 meetings.ValueKind == JsonValueKind.Array)
@@ -2441,12 +2836,14 @@ query rw_TrainersEntries ($dates: [String!]) {
                 {
                     var venue = GetJsonString(meeting, "venueCode");
                     if (!venue.Equals(course, StringComparison.OrdinalIgnoreCase) ||
+                        ExtractDate(GetJsonString(meeting, "date")) != raceDate.Date ||
                         !TryGetJsonProperty(meeting, "races", out var races) ||
                         races.ValueKind != JsonValueKind.Array)
                     {
                         continue;
                     }
 
+                    graphTotalRaces = Math.Max(graphTotalRaces, GetJsonInt(meeting, "totalNumberOfRace"));
                     var rows = new Dictionary<string, TrainerEntryRow>(StringComparer.OrdinalIgnoreCase);
                     foreach (var race in races.EnumerateArray())
                     {
@@ -2469,6 +2866,11 @@ query rw_TrainersEntries ($dates: [String!]) {
 
                         foreach (var runner in runners.EnumerateArray())
                         {
+                            if (IsScratchedStatus(GetJsonString(runner, "status")))
+                            {
+                                continue;
+                            }
+
                             var trainer = TryGetJsonProperty(runner, "trainer", out var trainerElement)
                                 ? trainerElement
                                 : default;
@@ -2492,12 +2894,19 @@ query rw_TrainersEntries ($dates: [String!]) {
                                 rows.Add(trainerId, row);
                             }
 
-                            row.entries.Add(new ScheduledHorse
+                            var scheduledHorse = new ScheduledHorse
                             {
                                 raceNo = raceNo,
-                                horseId = GetJsonString(horse, "id"),
+                                horseId = NormalizeHorseId(
+                                    GetJsonString(horse, "id"), GetJsonString(horse, "code")),
                                 horseName = GetJsonString(horse, "name_en")
-                            });
+                            };
+                            if (!row.entries.Any(entry =>
+                                    entry.raceNo == scheduledHorse.raceNo &&
+                                    entry.horseId == scheduledHorse.horseId))
+                            {
+                                row.entries.Add(scheduledHorse);
+                            }
                         }
                     }
 
@@ -2529,11 +2938,17 @@ query rw_TrainersEntries ($dates: [String!]) {
                 }
             }
 
-            if (result.trainerRows.Count > 0)
+            result.raceHeaders = result.raceHeaders
+                .GroupBy(header => header.raceNo).Select(group => group.First()).ToList();
+            if (result.trainerRows.Count > 0 &&
+                (graphTotalRaces == 0 || result.raceHeaders.Count >= graphTotalRaces))
             {
                 return result;
             }
 
+            var graphRows = result.trainerRows;
+            result.trainerRows = new List<TrainerEntryRow>();
+            result.raceHeaders = new List<ScheduledRaceHeader>();
             var document = await GetDocumentAsync(url);
 
             foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
@@ -2610,6 +3025,11 @@ query rw_TrainersEntries ($dates: [String!]) {
                 }
             }
 
+            if (result.trainerRows.Count == 0 && graphRows.Count > 0)
+            {
+                result.trainerRows = graphRows;
+            }
+
             if (result.trainerRows.Count == 0)
             {
                 throw new HkjcNoInformationException($"HKJC returned no trainer entries for {date} at {course}");
@@ -2620,7 +3040,7 @@ query rw_TrainersEntries ($dates: [String!]) {
 
         public static async Task<RaceReportFull> GetRaceReportFull(DateTime raceDate, string raceCourse)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
+            var course = NormalizeCourse(raceCourse);
             var date = raceDate.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
             var url = $"{BaseUrl}/en-us/local/information/racereportfull?RaceDate={date}&Racecourse={course}";
             var document = await GetDocumentAsync(url);
@@ -2635,10 +3055,18 @@ query rw_TrainersEntries ($dates: [String!]) {
             result.raceCount = raceCountMatch.Success ? ParseInt(raceCountMatch.Groups[1].Value) : 0;
             var startMatch = Regex.Match(bodyText, @"Meeting Start Time:\s*(\d{1,2}:\d{2})", RegexOptions.IgnoreCase);
             result.meetingStartTime = startMatch.Success ? startMatch.Groups[1].Value : string.Empty;
-            var turfMatch = Regex.Match(bodyText, @"Turf\s*GOOD\s*\(([^)]*)\)", RegexOptions.IgnoreCase);
-            result.turfGoing = turfMatch.Success ? $"GOOD({turfMatch.Groups[1].Value})" : string.Empty;
-            var awtMatch = Regex.Match(bodyText, @"All Weather Track\s*GOOD\s*\(([^)]*)\)", RegexOptions.IgnoreCase);
-            result.awtGoing = awtMatch.Success ? $"GOOD({awtMatch.Groups[1].Value})" : string.Empty;
+            var turfMatch = Regex.Match(bodyText,
+                $@"Turf\s*({GoingValues})\s*(?:\(([^)]*)\))?", RegexOptions.IgnoreCase);
+            result.turfGoing = turfMatch.Success
+                ? NormalizeText(turfMatch.Groups[1].Value).ToUpperInvariant() +
+                  (turfMatch.Groups[2].Success ? $"({turfMatch.Groups[2].Value})" : string.Empty)
+                : string.Empty;
+            var awtMatch = Regex.Match(bodyText,
+                $@"All Weather Track\s*({GoingValues})\s*(?:\(([^)]*)\))?", RegexOptions.IgnoreCase);
+            result.awtGoing = awtMatch.Success
+                ? NormalizeText(awtMatch.Groups[1].Value).ToUpperInvariant() +
+                  (awtMatch.Groups[2].Success ? $"({awtMatch.Groups[2].Value})" : string.Empty)
+                : string.Empty;
             var penMatch = Regex.Match(bodyText, @"Penetrometer Reading\s*([0-9.]+)", RegexOptions.IgnoreCase);
             result.penetrometerReading = penMatch.Success ? penMatch.Groups[1].Value : string.Empty;
             var cleggMatch = Regex.Match(bodyText, @"Clegg Hammer Reading\s*([0-9.]+)", RegexOptions.IgnoreCase);
@@ -2659,8 +3087,8 @@ query rw_TrainersEntries ($dates: [String!]) {
                 }
             }
 
-            var headingMatches = Regex.Matches(bodyText,
-                @"Race:(\d+)\s*\((\d+)\)\s*(.+?)\s*\((Sec\d+)\)\s*([^.]+)");
+            const string raceHeadingPattern =
+                @"Race:(\d+)\s*\((\d+)\)\s*(.+?)\s*\((Sec\d+)\)\s*([^.]+)";
             var raceTables = document.DocumentNode
                 .SelectNodes("//table")
                 ?.Where(table =>
@@ -2677,9 +3105,11 @@ query rw_TrainersEntries ($dates: [String!]) {
             for (var tableIndex = 0; tableIndex < raceTables.Count; tableIndex++)
             {
                 var raceIncident = new RaceIncidentReport();
-                if (tableIndex < headingMatches.Count)
+                // Pair each table with its own preceding heading, not the
+                // heading at the same index (review #21).
+                var heading = FindPrecedingHeading(raceTables[tableIndex], raceHeadingPattern);
+                if (heading != null)
                 {
-                    var heading = headingMatches[tableIndex];
                     raceIncident.raceNo = ParseInt(heading.Groups[1].Value);
                     raceIncident.raceIndex = ParseInt(heading.Groups[2].Value);
                     raceIncident.raceName = NormalizeText(heading.Groups[3].Value);
@@ -2733,49 +3163,6 @@ query rw_TrainersEntries ($dates: [String!]) {
 
             if (result.raceIncidents.Count == 0)
             {
-                var fallbackRaceIncidents = new RaceIncidentReport
-                {
-                    raceNo = 0,
-                    raceIndex = 0
-                };
-                foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
-                {
-                    foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
-                    {
-                        var cells = DirectCells(row);
-                        if (cells.Length < 6)
-                        {
-                            continue;
-                        }
-
-                        var horseLink = cells[2].SelectSingleNode(".//a[@href]");
-                        var horseNo = ParseInt(Text(cells.ElementAtOrDefault(1)));
-                        var placing = ParseInt(Text(cells.ElementAtOrDefault(0)));
-                        if (horseLink == null || horseNo == 0)
-                        {
-                            continue;
-                        }
-
-                        fallbackRaceIncidents.incidents.Add(new RaceIncidentHorse
-                        {
-                            placing = placing,
-                            horseNo = horseNo,
-                            horseId = GetQueryValue(horseLink.GetAttributeValue("href", string.Empty), "horseid") ?? string.Empty,
-                            horseName = NormalizeText(horseLink.InnerText),
-                            draw = ParseInt(Text(cells.ElementAtOrDefault(3))),
-                            incident = Text(cells.ElementAtOrDefault(5))
-                        });
-                    }
-                }
-
-                if (fallbackRaceIncidents.incidents.Count > 0)
-                {
-                    result.raceIncidents.Add(fallbackRaceIncidents);
-                }
-            }
-
-            if (result.raceIncidents.Count == 0)
-            {
                 throw new HkjcNoInformationException($"HKJC returned no race incident report for {date} at {course}");
             }
 
@@ -2784,9 +3171,10 @@ query rw_TrainersEntries ($dates: [String!]) {
 
         public static async Task<List<RunningComment>> GetRunningComments(DateTime raceDate, string raceCourse, int raceNo)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
+            var course = NormalizeCourse(raceCourse);
+            ValidateRaceNo(raceNo);
             var date = raceDate.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
-            var url = $"{BaseUrl}/en-us/local/information/corunning?date={date}&raceno={raceNo}";
+            var url = $"{BaseUrl}/en-us/local/information/corunning?date={date}&Racecourse={course}&raceno={raceNo}";
             var document = await GetDocumentAsync(url);
             var result = new List<RunningComment>();
 
@@ -2846,7 +3234,8 @@ query rw_TrainersEntries ($dates: [String!]) {
 
         public static async Task<List<ExceptionalFactorEntry>> GetExceptionalFactors(DateTime raceDate, string raceCourse, int raceNo)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
+            var course = NormalizeCourse(raceCourse);
+            ValidateRaceNo(raceNo);
             var date = raceDate.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
             var url = $"{BaseUrl}/en-us/local/information/exceptionalfactors?racedate={date}&Racecourse={course}&RaceNo={raceNo}";
             var document = await GetDocumentAsync(url);
@@ -2864,7 +3253,9 @@ query rw_TrainersEntries ($dates: [String!]) {
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                 {
                     var cells = DirectCells(row);
-                    if (cells.Length < 8)
+                    // Require the full row; short rows would zero-fill the
+                    // trailing columns (review #24).
+                    if (cells.Length < 13)
                     {
                         continue;
                     }
@@ -2893,9 +3284,17 @@ query rw_TrainersEntries ($dates: [String!]) {
                         distance = ParseInt(Text(cells.ElementAtOrDefault(9))),
                         daysSinceLastRun = ParseInt(Text(cells.ElementAtOrDefault(10))),
                         newTrainer = Text(cells.ElementAtOrDefault(11)),
-                        returnedFromConghuaDate = ParseDate(Text(cells.ElementAtOrDefault(12)))
+                        returnedFromConghuaDate = ExtractDate(Text(cells.ElementAtOrDefault(12))) is var conghuaDate && conghuaDate != default
+                            ? conghuaDate
+                            : null
                     });
                 }
+            }
+
+            if (result.Count == 0)
+            {
+                throw new HkjcNoInformationException(
+                    $"HKJC returned no exceptional factors for race {raceNo}");
             }
 
             return result;
@@ -2903,7 +3302,8 @@ query rw_TrainersEntries ($dates: [String!]) {
 
         public static async Task<FormLineReport> GetFormLineReport(DateTime raceDate, string raceCourse, int raceNo)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
+            var course = NormalizeCourse(raceCourse);
+            ValidateRaceNo(raceNo);
             var date = raceDate.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
             var url = $"{BaseUrl}/en-us/local/information/formline?racedate={date}&Racecourse={course}&RaceNo={raceNo}";
             var document = await GetDocumentAsync(url);
@@ -2976,70 +3376,6 @@ query rw_TrainersEntries ($dates: [String!]) {
 
             if (result.races.Count == 0)
             {
-                var fallbackRace = new FormLineRace
-                {
-                    raceDate = raceDate,
-                    raceCourse = course,
-                    raceIndex = raceNo
-                };
-                var uniqueHorseLinks = document.DocumentNode
-                    .SelectNodes("//a[@href]")
-                    ?.Where(link =>
-                    {
-                        var href = link.GetAttributeValue("href", string.Empty);
-                        return href.Contains("/horse?", StringComparison.OrdinalIgnoreCase) ||
-                               href.Contains("/Horse/Horse.aspx", StringComparison.OrdinalIgnoreCase);
-                    })
-                    .GroupBy(link => GetQueryValue(link.GetAttributeValue("href", string.Empty), "horseid") ?? NormalizeText(link.InnerText))
-                    .Select(group => group.First())
-                    .ToList() ?? new List<HtmlNode>();
-
-                foreach (var horseLink in uniqueHorseLinks)
-                {
-                    var horseId = GetQueryValue(horseLink.GetAttributeValue("href", string.Empty), "horseid") ?? string.Empty;
-                    fallbackRace.entries.Add(new FormLineEntry
-                    {
-                        horseId = horseId,
-                        horseName = NormalizeText(horseLink.InnerText)
-                    });
-                }
-
-                if (fallbackRace.entries.Count > 0)
-                {
-                    result.races.Add(fallbackRace);
-                }
-            }
-
-            if (result.races.Count == 0)
-            {
-                var cardEntries = await GetRaceCardEntries(raceDate, course, raceNo);
-                var cardRace = new FormLineRace
-                {
-                    raceDate = raceDate,
-                    raceCourse = course,
-                    raceIndex = raceNo
-                };
-                foreach (var cardEntry in cardEntries)
-                {
-                    cardRace.entries.Add(new FormLineEntry
-                    {
-                        horseId = cardEntry.horseId,
-                        horseName = cardEntry.horseName,
-                        bodyWeight = ParseInt(cardEntry.horseWeightDeclare),
-                        rating = ParseInt(cardEntry.rating),
-                        draw = ParseInt(cardEntry.draw),
-                        jockeyId = cardEntry.jockeyId,
-                        jockeyName = cardEntry.jockey
-                    });
-                }
-                if (cardRace.entries.Count > 0)
-                {
-                    result.races.Add(cardRace);
-                }
-            }
-
-            if (result.races.Count == 0)
-            {
                 throw new HkjcNoInformationException($"HKJC returned no form line data for race {raceNo}");
             }
 
@@ -3048,7 +3384,8 @@ query rw_TrainersEntries ($dates: [String!]) {
 
         public static async Task<TrackworkMeeting> GetTrackworkMeeting(DateTime raceDate, string raceCourse, int raceNo)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
+            var course = NormalizeCourse(raceCourse);
+            ValidateRaceNo(raceNo);
             var date = raceDate.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
             var url = $"{BaseUrl}/en-us/local/information/localtrackwork?racedate={date}&Racecourse={course}&RaceNo={raceNo}";
             var document = await GetDocumentAsync(url);
@@ -3068,8 +3405,9 @@ query rw_TrainersEntries ($dates: [String!]) {
                     continue;
                 }
 
-                var isStandby = tableText.Contains("Stand-by Starter", StringComparison.OrdinalIgnoreCase) ||
-                                tableText.Contains("後備馬匹", StringComparison.Ordinal);
+                // Standby is a section property: take it from the heading
+                // preceding the table, not any mention inside it (#23).
+                var isStandby = HasPrecedingStandbyHeading(table);
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                 {
                     var cells = DirectCells(row);
@@ -3119,30 +3457,6 @@ query rw_TrainersEntries ($dates: [String!]) {
 
             if (result.horses.Count == 0)
             {
-                var uniqueHorseLinks = document.DocumentNode
-                    .SelectNodes("//a[@href]")
-                    ?.Where(link =>
-                    {
-                        var href = link.GetAttributeValue("href", string.Empty);
-                        return href.Contains("/horse?", StringComparison.OrdinalIgnoreCase);
-                    })
-                    .GroupBy(link => GetQueryValue(link.GetAttributeValue("href", string.Empty), "horseid") ?? NormalizeText(link.InnerText))
-                    .Select(group => group.First())
-                    .ToList() ?? new List<HtmlNode>();
-                for (var i = 0; i < uniqueHorseLinks.Count; i++)
-                {
-                    var horseLink = uniqueHorseLinks[i];
-                    result.horses.Add(new TrackworkMeetingHorse
-                    {
-                        horseNo = i + 1,
-                        horseId = GetQueryValue(horseLink.GetAttributeValue("href", string.Empty), "horseid") ?? string.Empty,
-                        horseName = NormalizeText(horseLink.InnerText)
-                    });
-                }
-            }
-
-            if (result.horses.Count == 0)
-            {
                 throw new HkjcNoInformationException($"HKJC returned no trackwork for race {raceNo}");
             }
 
@@ -3151,20 +3465,37 @@ query rw_TrainersEntries ($dates: [String!]) {
 
         public static async Task<List<VeterinaryRecord>> GetVeterinaryRecords(DateTime raceDate, string raceCourse, int raceNo)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
+            var course = NormalizeCourse(raceCourse);
+            ValidateRaceNo(raceNo);
             var date = raceDate.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
             var url = $"{BaseUrl}/en-us/local/information/veterinaryrecord?racedate={date}&Racecourse={course}&RaceNo={raceNo}";
             var document = await GetDocumentAsync(url);
             var result = new List<VeterinaryRecord>();
-            var previousHorseNo = 0;
-            var previousHorseId = string.Empty;
-            var previousHorseName = string.Empty;
 
             foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
             {
                 var tableText = NormalizeText(table.InnerText);
-                var isStandby = tableText.Contains("Stand-by Starter", StringComparison.OrdinalIgnoreCase) ||
-                                tableText.Contains("後備馬匹", StringComparison.Ordinal);
+                // Only veterinary tables: horse + record-date/details headers.
+                var looksVeterinary =
+                    (tableText.Contains("Horse", StringComparison.OrdinalIgnoreCase) ||
+                     tableText.Contains("馬名", StringComparison.Ordinal)) &&
+                    (tableText.Contains("Date", StringComparison.OrdinalIgnoreCase) ||
+                     tableText.Contains("日期", StringComparison.Ordinal)) &&
+                    (tableText.Contains("Details", StringComparison.OrdinalIgnoreCase) ||
+                     tableText.Contains("Passed", StringComparison.OrdinalIgnoreCase) ||
+                     tableText.Contains("詳情", StringComparison.Ordinal) ||
+                     tableText.Contains("通過", StringComparison.Ordinal));
+                if (!looksVeterinary)
+                {
+                    continue;
+                }
+
+                var isStandby = HasPrecedingStandbyHeading(table);
+                // Continuation-row state resets per table so it cannot leak
+                // a horse from a previous table into this one (review #23).
+                var previousHorseNo = 0;
+                var previousHorseId = string.Empty;
+                var previousHorseName = string.Empty;
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                 {
                     var cells = DirectCells(row);
@@ -3234,9 +3565,8 @@ query rw_TrainersEntries ($dates: [String!]) {
             var dateMatch = Regex.Match(bodyText, @"Barrier Trial Date:\s*(\d{1,2}/\d{1,2}/\d{4})");
             result.trialDate = dateMatch.Success ? ParseDate(dateMatch.Groups[1].Value) : trialDate ?? default;
 
-            var batchHeadings = Regex.Matches(bodyText,
-                @"Batch\s*(\d+)\s*-\s*([^-]+)\s*-?\s*(\d{3,4})m",
-                RegexOptions.IgnoreCase);
+            const string batchHeadingPattern =
+                @"Batch\s*(\d+)\s*-\s*([^-]+)\s*-?\s*(\d{3,4})m";
             var trialTables = document.DocumentNode
                 .SelectNodes("//table")
                 ?.Where(table => NormalizeText(table.InnerText).Contains("Running Position") ||
@@ -3245,17 +3575,17 @@ query rw_TrainersEntries ($dates: [String!]) {
 
             for (var tableIndex = 0; tableIndex < trialTables.Count; tableIndex++)
             {
-                var batch = new BarrierTrialBatch { batchNo = tableIndex + 1 };
-                if (tableIndex < batchHeadings.Count)
+                var batch = new BarrierTrialBatch();
+                var heading = FindPrecedingHeading(trialTables[tableIndex], batchHeadingPattern);
+                if (heading != null)
                 {
-                    var heading = batchHeadings[tableIndex];
                     batch.batchNo = ParseInt(heading.Groups[1].Value);
                     batch.venue = NormalizeText(heading.Groups[2].Value);
                     batch.distance = ParseInt(heading.Groups[3].Value);
                 }
 
                 var tableText = NormalizeText(trialTables[tableIndex].InnerText);
-                var goingMatch = Regex.Match(tableText, @"Going:\s*([A-Z ]+)", RegexOptions.IgnoreCase);
+                var goingMatch = Regex.Match(tableText, $@"Going:\s*({GoingValues})", RegexOptions.IgnoreCase);
                 batch.going = goingMatch.Success ? NormalizeText(goingMatch.Groups[1].Value) : string.Empty;
                 var timeMatch = Regex.Match(tableText, @"Time:\s*([0-9.:]+)");
                 batch.finishTime = timeMatch.Success ? timeMatch.Groups[1].Value : string.Empty;
@@ -3560,45 +3890,10 @@ query rw_TrainersEntries ($dates: [String!]) {
             var season = NormalizeSeason(seasonType);
             var url = $"{BaseUrl}/en-us/local/information/jockeyfavourite?season={season}";
             var document = await GetDocumentAsync(url);
-            var result = new List<FavouriteStatistics>();
-
-            foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
+            var result = ParseFavouriteStatistics(document, "jockeyid", "Jockey");
+            if (result.Count == 0)
             {
-                foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
-                {
-                    var cells = DirectCells(row);
-                    if (cells.Length < 4)
-                    {
-                        continue;
-                    }
-
-                    var nameLink = cells[0].SelectSingleNode(".//a[@href]");
-                    var name = nameLink == null ? Text(cells[0]) : NormalizeText(nameLink.InnerText);
-                    if (string.IsNullOrWhiteSpace(name) ||
-                        name.Equals("Others", StringComparison.OrdinalIgnoreCase) ||
-                        name.Contains("Jockey", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    var numbers = cells.Skip(1).Select(cell => ParseInt(Text(cell))).ToArray();
-                    if (numbers.Length < 2)
-                    {
-                        continue;
-                    }
-
-                    result.Add(new FavouriteStatistics
-                    {
-                        personName = name,
-                        totalRidesOrRuns = numbers.ElementAtOrDefault(0),
-                        wins = numbers.ElementAtOrDefault(1),
-                        favouriteCount = numbers.ElementAtOrDefault(2),
-                        favouriteWins = numbers.ElementAtOrDefault(3),
-                        favouriteWinPercent = numbers.ElementAtOrDefault(4),
-                        favouritePlacings = numbers.ElementAtOrDefault(5),
-                        favouritePlacePercent = numbers.ElementAtOrDefault(6)
-                    });
-                }
+                throw new HkjcNoInformationException("HKJC returned no jockey favourite statistics.");
             }
 
             return result;
@@ -3609,14 +3904,38 @@ query rw_TrainersEntries ($dates: [String!]) {
             var season = NormalizeSeason(seasonType);
             var url = $"{BaseUrl}/en-us/local/information/trainerfavourite?season={season}";
             var document = await GetDocumentAsync(url);
-            var result = new List<FavouriteStatistics>();
-
-            foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
+            var result = ParseFavouriteStatistics(document, "trainerid", "Trainer");
+            if (result.Count == 0)
             {
+                throw new HkjcNoInformationException("HKJC returned no trainer favourite statistics.");
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Favourite-statistics rows from favourite tables only, with person id
+        /// extracted and decimal percentages preserved (review #27).
+        /// </summary>
+        internal static List<FavouriteStatistics> ParseFavouriteStatistics(
+            HtmlDocument document, string idQueryName, string headerName)
+        {
+            var result = new List<FavouriteStatistics>();
+            foreach (var table in document.DocumentNode.SelectNodes("//table") ??
+                                  new HtmlNodeCollection(null))
+            {
+                var tableText = NormalizeText(table.InnerText);
+                if (!tableText.Contains("Favourite", StringComparison.OrdinalIgnoreCase) &&
+                    !tableText.Contains("大熱", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                 {
                     var cells = DirectCells(row);
-                    if (cells.Length < 4)
+                    // Full row: name + 7 numeric columns; short rows zero-fill.
+                    if (cells.Length < 8)
                     {
                         continue;
                     }
@@ -3625,27 +3944,35 @@ query rw_TrainersEntries ($dates: [String!]) {
                     var name = nameLink == null ? Text(cells[0]) : NormalizeText(nameLink.InnerText);
                     if (string.IsNullOrWhiteSpace(name) ||
                         name.Equals("Others", StringComparison.OrdinalIgnoreCase) ||
-                        name.Contains("Trainer", StringComparison.OrdinalIgnoreCase))
+                        name.Equals(headerName, StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
 
-                    var numbers = cells.Skip(1).Select(cell => ParseInt(Text(cell))).ToArray();
-                    if (numbers.Length < 2)
+                    var personId = nameLink == null
+                        ? string.Empty
+                        : GetQueryValue(nameLink.GetAttributeValue("href", string.Empty), idQueryName) ??
+                          string.Empty;
+                    if (result.Any(existing =>
+                            (!string.IsNullOrEmpty(personId) &&
+                             existing.personId.Equals(personId, StringComparison.OrdinalIgnoreCase)) ||
+                            (string.IsNullOrEmpty(personId) &&
+                             existing.personName.Equals(name, StringComparison.OrdinalIgnoreCase))))
                     {
                         continue;
                     }
 
                     result.Add(new FavouriteStatistics
                     {
+                        personId = personId,
                         personName = name,
-                        totalRidesOrRuns = numbers.ElementAtOrDefault(0),
-                        wins = numbers.ElementAtOrDefault(1),
-                        favouriteCount = numbers.ElementAtOrDefault(2),
-                        favouriteWins = numbers.ElementAtOrDefault(3),
-                        favouriteWinPercent = numbers.ElementAtOrDefault(4),
-                        favouritePlacings = numbers.ElementAtOrDefault(5),
-                        favouritePlacePercent = numbers.ElementAtOrDefault(6)
+                        totalRidesOrRuns = ParseInt(Text(cells[1])),
+                        wins = ParseInt(Text(cells[2])),
+                        favouriteCount = ParseInt(Text(cells[3])),
+                        favouriteWins = ParseInt(Text(cells[4])),
+                        favouriteWinPercent = ParseDouble(Text(cells[5])),
+                        favouritePlacings = ParseInt(Text(cells[6])),
+                        favouritePlacePercent = ParseDouble(Text(cells[7]))
                     });
                 }
             }
@@ -3662,9 +3989,26 @@ query rw_TrainersEntries ($dates: [String!]) {
 
             var url = $"{BaseUrl}/en-us/local/information/ratingresultweight?horseid={Uri.EscapeDataString(horseId)}";
             var document = await GetDocumentAsync(url);
-            var result = new List<HorseRatingRecord>();
+            var result = ParseHorseRatingRecords(document);
+            if (result.Count == 0)
+            {
+                throw new HkjcNoInformationException(
+                    $"HKJC returned no rating records for horse {horseId}.");
+            }
 
-            foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
+            return result;
+        }
+
+        /// <summary>
+        /// Rating records keyed by table column, not by date: duplicate dates
+        /// and multiple tables no longer collide, and "Track/Course" is
+        /// matched before "Track"/"Course" (review #25).
+        /// </summary>
+        internal static List<HorseRatingRecord> ParseHorseRatingRecords(HtmlDocument document)
+        {
+            var result = new List<HorseRatingRecord>();
+            foreach (var table in document.DocumentNode.SelectNodes("//table") ??
+                                  new HtmlNodeCollection(null))
             {
                 var tableText = NormalizeText(table.InnerText);
                 if (!tableText.Contains("Rating", StringComparison.OrdinalIgnoreCase) ||
@@ -3673,56 +4017,54 @@ query rw_TrainersEntries ($dates: [String!]) {
                     continue;
                 }
 
-                HtmlNode[]? dateCells = null;
-                var dateIndexMap = new Dictionary<int, DateTime>();
+                var columnRecords = new Dictionary<int, HorseRatingRecord>();
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                 {
                     var cells = DirectCells(row);
-                    if (dateCells == null)
-                    {
-                        var dateCandidates = cells
-                            .Select((cell, index) => new
-                            {
-                                index,
-                                date = ParseDate(Text(cell))
-                            })
-                            .Where(item => item.date != default)
-                            .ToList();
-                        if (dateCandidates.Count > 0)
-                        {
-                            dateCells = cells;
-                            foreach (var candidate in dateCandidates)
-                            {
-                                dateIndexMap[candidate.index] = candidate.date;
-                            }
-                            foreach (var dateEntry in dateIndexMap)
-                            {
-                                result.Add(new HorseRatingRecord
-                                {
-                                    raceDate = dateEntry.Value
-                                });
-                            }
-                            continue;
-                        }
-                    }
-
-                    if (dateIndexMap.Count == 0)
+                    if (cells.Length == 0)
                     {
                         continue;
                     }
 
-                    var label = NormalizeText(cells.FirstOrDefault()?.InnerText);
-                    foreach (var dateEntry in dateIndexMap)
+                    if (columnRecords.Count == 0)
                     {
-                        var record = result.FirstOrDefault(item =>
-                            item.raceDate == dateEntry.Value);
-                        if (record == null)
+                        var dateCandidates = cells
+                            .Select((cell, index) => new { index, date = ExtractDate(Text(cell)) })
+                            .Where(item => item.date != default)
+                            .ToList();
+                        if (dateCandidates.Count > 0)
                         {
+                            foreach (var candidate in dateCandidates)
+                            {
+                                var record = new HorseRatingRecord { raceDate = candidate.date };
+                                columnRecords[candidate.index] = record;
+                                result.Add(record);
+                            }
                             continue;
                         }
+                    }
 
-                        var value = dateEntry.Key < cells.Length ? Text(cells[dateEntry.Key]) : string.Empty;
-                        if (label.Contains("Rating", StringComparison.OrdinalIgnoreCase))
+                    if (columnRecords.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var label = NormalizeText(cells[0].InnerText);
+                    foreach (var (columnIndex, record) in columnRecords)
+                    {
+                        var value = columnIndex < cells.Length ? Text(cells[columnIndex]) : string.Empty;
+                        if (label.Contains("Track/Course", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var parts = value.Split('/', StringSplitOptions.TrimEntries);
+                            record.track = parts.ElementAtOrDefault(0) ?? string.Empty;
+                            record.course = parts.ElementAtOrDefault(1) ?? record.track;
+                        }
+                        else if (label.Contains("Racecourse", StringComparison.OrdinalIgnoreCase) ||
+                                 label.Contains("Race Course", StringComparison.OrdinalIgnoreCase))
+                        {
+                            record.raceCourse = value;
+                        }
+                        else if (label.Contains("Rating", StringComparison.OrdinalIgnoreCase))
                         {
                             record.rating = ParseInt(value);
                         }
@@ -3730,31 +4072,28 @@ query rw_TrainersEntries ($dates: [String!]) {
                         {
                             record.placing = value;
                         }
-                        else if (label.Contains("Body Wt", StringComparison.OrdinalIgnoreCase))
+                        else if (label.Contains("Body Wt", StringComparison.OrdinalIgnoreCase) ||
+                                 label.Contains("Body Weight", StringComparison.OrdinalIgnoreCase))
                         {
                             record.bodyWeight = ParseInt(value);
-                        }
-                        else if (label.Contains("Racecourse", StringComparison.OrdinalIgnoreCase))
-                        {
-                            record.raceCourse = value;
                         }
                         else if (label.Contains("Track", StringComparison.OrdinalIgnoreCase))
                         {
                             record.track = value;
                         }
-                        else if (label.Contains("Distance", StringComparison.OrdinalIgnoreCase))
-                        {
-                            record.distance = ParseInt(value);
-                        }
                         else if (label.Contains("Course", StringComparison.OrdinalIgnoreCase))
                         {
                             record.course = value;
+                        }
+                        else if (label.Contains("Distance", StringComparison.OrdinalIgnoreCase))
+                        {
+                            record.distance = ParseInt(value);
                         }
                         else if (label.Contains("Going", StringComparison.OrdinalIgnoreCase))
                         {
                             record.going = value;
                         }
-                        else if (label.Contains("Race Class", StringComparison.OrdinalIgnoreCase))
+                        else if (label.Contains("Class", StringComparison.OrdinalIgnoreCase))
                         {
                             record.raceClass = value;
                         }
@@ -3774,11 +4113,29 @@ query rw_TrainersEntries ($dates: [String!]) {
 
             var url = $"{BaseUrl}/en-us/local/information/performance?horseid={Uri.EscapeDataString(horseId)}";
             var document = await GetDocumentAsync(url);
+            var result = ParseHorsePerformanceRecords(document);
+            if (result.Count == 0)
+            {
+                throw new HkjcNoInformationException(
+                    $"HKJC returned no performance records for horse {horseId}.");
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Performance rows with category/surface headings honoured even when
+        /// the heading row has few cells; header rows are not emitted as zero
+        /// records (review #26).
+        /// </summary>
+        internal static List<HorsePerformanceRecord> ParseHorsePerformanceRecords(HtmlDocument document)
+        {
             var result = new List<HorsePerformanceRecord>();
             var category = string.Empty;
             var surface = string.Empty;
 
-            foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
+            foreach (var table in document.DocumentNode.SelectNodes("//table") ??
+                                  new HtmlNodeCollection(null))
             {
                 var tableText = NormalizeText(table.InnerText);
                 if (!tableText.Contains("Run", StringComparison.OrdinalIgnoreCase) &&
@@ -3790,43 +4147,63 @@ query rw_TrainersEntries ($dates: [String!]) {
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                 {
                     var cells = DirectCells(row);
-                    if (cells.Length < 6)
+                    if (cells.Length == 0)
                     {
                         continue;
                     }
 
                     var first = Text(cells[0]);
-                    var second = Text(cells.ElementAtOrDefault(1));
+                    // Heading rows first, regardless of cell count.
                     if (first.Contains("By Going", StringComparison.OrdinalIgnoreCase) ||
                         first.Contains("By Distance", StringComparison.OrdinalIgnoreCase) ||
-                        first.Contains("By Season", StringComparison.OrdinalIgnoreCase))
+                        first.Contains("By Season", StringComparison.OrdinalIgnoreCase) ||
+                        first.Contains("By Racecourse", StringComparison.OrdinalIgnoreCase))
                     {
                         category = first;
                         surface = string.Empty;
                         continue;
                     }
 
+                    if (cells.Length < 6)
+                    {
+                        continue;
+                    }
+
+                    var second = Text(cells.ElementAtOrDefault(1));
+                    // Header row, not a zero record.
+                    if (first.Contains("Runs", StringComparison.OrdinalIgnoreCase) ||
+                        second.Contains("Runs", StringComparison.OrdinalIgnoreCase) ||
+                        NormalizeText(row.InnerText).Contains("Unplaced", StringComparison.OrdinalIgnoreCase) &&
+                        !Regex.IsMatch(second, @"\d"))
+                    {
+                        continue;
+                    }
+
                     if (first.Equals("Turf", StringComparison.OrdinalIgnoreCase) ||
                         first.Equals("AWT", StringComparison.OrdinalIgnoreCase) ||
+                        first.Contains("All Weather", StringComparison.OrdinalIgnoreCase) ||
                         first.Contains("Sha Tin", StringComparison.OrdinalIgnoreCase) ||
                         first.Contains("Happy Valley", StringComparison.OrdinalIgnoreCase))
                     {
                         surface = first;
                     }
 
-                    var runsIndex = 2;
-                    if (cells.Length >= 7 &&
-                        int.TryParse(Regex.Match(Text(cells[2]), @"\d+")?.Value, out var _))
+                    // Layout: [surface/category, distance/going, runs, wins,
+                    // seconds, thirds, unplaced]; a 6-cell row omits the
+                    // leading label, so runs shift one column left.
+                    var runsIndex = cells.Length >= 7 ? 2 : 1;
+                    var runsText = Text(cells.ElementAtOrDefault(runsIndex));
+                    if (!Regex.IsMatch(runsText, @"^\d+$"))
                     {
-                        runsIndex = 2;
+                        continue;
                     }
 
                     result.Add(new HorsePerformanceRecord
                     {
                         performanceCategory = category,
                         surface = surface,
-                        distance = second,
-                        runs = ParseInt(Text(cells.ElementAtOrDefault(runsIndex))),
+                        distance = runsIndex == 2 ? second : first,
+                        runs = ParseInt(runsText),
                         wins = ParseInt(Text(cells.ElementAtOrDefault(runsIndex + 1))),
                         seconds = ParseInt(Text(cells.ElementAtOrDefault(runsIndex + 2))),
                         thirds = ParseInt(Text(cells.ElementAtOrDefault(runsIndex + 3))),
@@ -3984,18 +4361,46 @@ query rw_TrainersEntries ($dates: [String!]) {
             return result;
         }
 
+        /// <summary>
+        /// Date for a calendar-grid cell, or null when the cell belongs to an
+        /// adjacent month / is invalid (review #28). Grid weeks start Sunday.
+        /// </summary>
+        internal static DateTime? FixtureCellDate(int year, int month, int cellPosition, int day)
+        {
+            if (day < 1 || day > DateTime.DaysInMonth(year, month))
+            {
+                return null;
+            }
+
+            var firstOfMonth = new DateTime(year, month, 1);
+            var expected = firstOfMonth.AddDays(cellPosition - (int)firstOfMonth.DayOfWeek);
+            return expected.Year == year && expected.Month == month && expected.Day == day
+                ? expected
+                : null;
+        }
+
         public static async Task<RaceFixture> GetRaceFixture(int year, int month)
         {
+            if (year is < 1900 or > 2100)
+            {
+                throw new ArgumentOutOfRangeException(nameof(year), year, "Year must be between 1900 and 2100.");
+            }
+
+            if (month is < 1 or > 12)
+            {
+                throw new ArgumentOutOfRangeException(nameof(month), month, "Month must be between 1 and 12.");
+            }
+
             var url = $"{BaseUrl}/en-us/local/information/fixture?calyear={year}&calmonth={month:00}";
             var document = await GetDocumentAsync(url);
-            var bodyText = NormalizeText(document.DocumentNode.InnerText);
             var result = new RaceFixture
             {
                 year = year,
                 month = month
             };
 
-            foreach (var table in document.DocumentNode.SelectNodes("//table") ?? new HtmlNodeCollection(null))
+            foreach (var table in document.DocumentNode.SelectNodes("//table") ??
+                                  new HtmlNodeCollection(null))
             {
                 var tableText = NormalizeText(table.InnerText);
                 if (!tableText.Contains("Sunday", StringComparison.OrdinalIgnoreCase) &&
@@ -4004,8 +4409,10 @@ query rw_TrainersEntries ($dates: [String!]) {
                     continue;
                 }
 
+                var cellPosition = 0;
                 foreach (var cell in table.SelectNodes(".//td") ?? new HtmlNodeCollection(null))
                 {
+                    var position = cellPosition++;
                     var cellText = NormalizeText(cell.InnerText);
                     var dayMatch = Regex.Match(cellText, @"^\s*(\d{1,2})");
                     if (!dayMatch.Success)
@@ -4014,7 +4421,8 @@ query rw_TrainersEntries ($dates: [String!]) {
                     }
 
                     var day = ParseInt(dayMatch.Groups[1].Value);
-                    if (day == 0)
+                    var date = FixtureCellDate(year, month, position, day);
+                    if (date == null)
                     {
                         continue;
                     }
@@ -4038,18 +4446,23 @@ query rw_TrainersEntries ($dates: [String!]) {
 
                     result.days.Add(new RaceFixtureDay
                     {
-                        date = new DateTime(year, month, day),
+                        date = date.Value,
                         raceCourse = raceCourse,
                         hasRaceCard = raceCardLink != null,
                         hasResults = resultLink != null,
-                        raceType = NormalizeText(cellText)
+                        raceType = cellText
                     });
                 }
             }
 
+            // Prefer the most complete entry per date, not an arbitrary first.
             result.days = result.days
                 .GroupBy(day => day.date)
-                .Select(group => group.First())
+                .Select(group => group
+                    .OrderByDescending(day => day.hasRaceCard)
+                    .ThenByDescending(day => day.hasResults)
+                    .ThenByDescending(day => day.raceCourse.Length)
+                    .First())
                 .OrderBy(day => day.date)
                 .ToList();
 
@@ -4061,6 +4474,14 @@ query rw_TrainersEntries ($dates: [String!]) {
             return result;
         }
 
+        /// <summary>Exact declared-starters view codes only (review #29).</summary>
+        internal static bool IsDeclaredStartersView(string? viewCode)
+        {
+            var code = viewCode?.Trim() ?? string.Empty;
+            return code.Equals("dstr", StringComparison.OrdinalIgnoreCase) ||
+                   code.EndsWith("/dstr", StringComparison.OrdinalIgnoreCase);
+        }
+
         public static async Task<List<HorseLatestUpdate>> GetLatestHorseUpdates(string viewCode)
         {
             if (string.IsNullOrWhiteSpace(viewCode))
@@ -4068,7 +4489,7 @@ query rw_TrainersEntries ($dates: [String!]) {
                 throw new ArgumentException("View code is required.", nameof(viewCode));
             }
 
-            if (viewCode.Contains("dstr", StringComparison.OrdinalIgnoreCase))
+            if (IsDeclaredStartersView(viewCode))
             {
                 var listUrl = $"{BaseUrl}/racing/info/mcs/English/List/dstr";
                 var listDocument = await GetDocumentAsync(listUrl);
@@ -4127,18 +4548,32 @@ query rw_TrainersEntries ($dates: [String!]) {
                         continue;
                     }
 
-                    var dateText = cells
-                        .Select(cell => Text(cell))
-                        .FirstOrDefault(text => Regex.IsMatch(text, @"\d{1,2}/\d{1,2}/\d{4}"));
-                    result.Add(new HorseLatestUpdate
+                    // Extract the date itself; parsing the whole cell yields
+                    // default whenever the cell has extra text (review #29).
+                    var recordDate = cells
+                        .Select(cell => ExtractDate(Text(cell)))
+                        .FirstOrDefault(date => date != default);
+                    if (string.IsNullOrWhiteSpace(horseId) && recordDate == default)
+                    {
+                        continue;
+                    }
+
+                    var update = new HorseLatestUpdate
                     {
                         category = viewCode,
                         viewCode = viewCode,
                         horseId = horseId,
                         horseName = horseName,
-                        recordDate = string.IsNullOrWhiteSpace(dateText) ? default : ParseDate(dateText),
+                        recordDate = recordDate,
                         details = NormalizeText(row.InnerText)
-                    });
+                    };
+                    if (!result.Any(existing =>
+                            existing.horseId == update.horseId &&
+                            existing.recordDate == update.recordDate &&
+                            existing.details == update.details))
+                    {
+                        result.Add(update);
+                    }
                 }
             }
 
@@ -4202,6 +4637,12 @@ query rw_TrainersEntries ($dates: [String!]) {
                 }
             }
 
+            if (result.Count == 0)
+            {
+                throw new HkjcNoInformationException(
+                    "HKJC returned no challenge statistics.");
+            }
+
             return result;
         }
 
@@ -4257,12 +4698,18 @@ query rw_TrainersEntries ($dates: [String!]) {
                 }
             }
 
+            if (result.Count == 0)
+            {
+                throw new HkjcNoInformationException(
+                    "HKJC returned no challenge statistics.");
+            }
+
             return result;
         }
 
         public static async Task<List<DeclaredStarterVeterinaryRecord>> GetDeclaredStarterVeterinaryRecords(DateTime raceDate, string raceCourse)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
+            var course = NormalizeCourse(raceCourse);
             var date = raceDate.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
             var url = $"{BaseUrl}/en-us/local/information/overecord?racedate={date}&Racecourse={course}";
             var document = await GetDocumentAsync(url);
@@ -4338,22 +4785,19 @@ query rw_TrainersEntries ($dates: [String!]) {
                 }
             }
 
+            if (result.Count == 0)
+            {
+                throw new HkjcNoInformationException(
+                    $"HKJC returned no declared starter veterinary records for {date} at {course}");
+            }
+
             return result;
         }
 
         public static async Task<RaceOdds> GetRaceOdds(DateTime raceDate, string raceCourse, int raceNo)
         {
-            var course = raceCourse?.Trim().ToUpperInvariant() ?? "ST";
-            if (course.Equals("S1", StringComparison.OrdinalIgnoreCase) ||
-                course.Equals("STT", StringComparison.OrdinalIgnoreCase))
-            {
-                course = "ST";
-            }
-            else if (course.Equals("V", StringComparison.OrdinalIgnoreCase) ||
-                     course.Equals("HV1", StringComparison.OrdinalIgnoreCase))
-            {
-                course = "HV";
-            }
+            var course = NormalizeCourse(raceCourse);
+            ValidateRaceNo(raceNo);
 
             const string oddsQuery = @"
 query sp4e_racing_pmPool($date:String$venueCode:String$oddsTypes:[OddsType]$raceNo:Int) {
@@ -4517,6 +4961,16 @@ query sp4e_racing_pmPool($date:String$venueCode:String$oddsTypes:[OddsType]$race
 
         public static async Task<List<string>> GetRunnerRecordsByRace(string url)
         {
+            if (string.IsNullOrWhiteSpace(url) ||
+                !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+                !(uri.Host.Equals("hkjc.com", StringComparison.OrdinalIgnoreCase) ||
+                  uri.Host.EndsWith(".hkjc.com", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ArgumentException(
+                    "URL must be an absolute HKJC (hkjc.com) URL.", nameof(url));
+            }
+
             var horseRatios = new List<string>();
             var currentUrlMatch = Regex.Match(
                 url,

@@ -1,16 +1,51 @@
 using JCDataExtractor.Models;
 using JCDataExtractor.Services;
+using System.Globalization;
 using System.Text.Json;
 
-var options = ParseArguments(args);
-var raceDate = options.TryGetValue("--date", out var dateValue) &&
-               DateTime.TryParse(dateValue, out var requestedDate)
-    ? requestedDate
-    : DateTime.Today;
+// Exit codes: 0 = complete snapshot, 2 = partial snapshot written
+// (missingData non-empty), 1 = failure / no race cards, 64 = bad arguments.
+Dictionary<string, string> options;
+try
+{
+    options = ParseArguments(args);
+}
+catch (ArgumentException exception)
+{
+    Console.Error.WriteLine(exception.Message);
+    PrintUsage();
+    return 64;
+}
+
+if (options.ContainsKey("--help"))
+{
+    PrintUsage();
+    return 0;
+}
+
+var raceDate = DateTime.Today;
+if (options.TryGetValue("--date", out var dateValue))
+{
+    if (!DateTime.TryParseExact(dateValue,
+            new[] { "yyyy-MM-dd", "yyyy/MM/dd" },
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out raceDate))
+    {
+        Console.Error.WriteLine(
+            $"Invalid --date '{dateValue}': expected yyyy-MM-dd or yyyy/MM/dd.");
+        PrintUsage();
+        return 64;
+    }
+}
 
 var course = options.TryGetValue("--course", out var courseValue)
     ? courseValue.Trim().ToUpperInvariant()
     : "HV";
+if (course is not ("ST" or "HV"))
+{
+    Console.Error.WriteLine($"Invalid --course '{courseValue}': expected ST or HV.");
+    PrintUsage();
+    return 64;
+}
 
 if (!options.ContainsKey("--date"))
 {
@@ -43,228 +78,105 @@ try
         missingData.Add("current-only data (rankings, draw stats, favourite/challenge statistics, barrier trials, latest horse updates): not included for a past meeting");
     }
 
-    // Core fetches use the same partial-snapshot pattern as the rest: one
-    // failure must not abort the whole run with no output.
-    try
+    // Every fetch uses the partial-snapshot pattern: one failure records a
+    // missingData entry instead of aborting the whole run (review #30).
+    async Task<T?> TryFetch<T>(string name, Func<Task<T>> fetch) where T : class
     {
-        cards = await WebDataService.GetRaceCardsForMeeting(raceDate, course);
+        try
+        {
+            return await fetch();
+        }
+        catch (Exception exception) when (
+            exception is HkjcNoInformationException || exception is HttpRequestException)
+        {
+            missingData.Add($"{name}: {exception.Message}");
+            return null;
+        }
     }
-    catch (Exception exception) when (
-        exception is HkjcNoInformationException || exception is HttpRequestException)
-    {
-        missingData.Add($"race cards: {exception.Message}");
-    }
+
+    cards = await TryFetch("race cards",
+        () => WebDataService.GetRaceCardsForMeeting(raceDate, course)) ?? cards;
 
     if (!isPastMeeting)
     {
-        try
-        {
-            jockeyRanking = await WebDataService.GetJockeyRankingTable("Current");
-        }
-        catch (Exception exception) when (
-            exception is HkjcNoInformationException || exception is HttpRequestException)
-        {
-            missingData.Add($"jockey ranking: {exception.Message}");
-        }
-
-        try
-        {
-            trainerRanking = await WebDataService.GetTrainerRankingTable("Current");
-        }
-        catch (Exception exception) when (
-            exception is HkjcNoInformationException || exception is HttpRequestException)
-        {
-            missingData.Add($"trainer ranking: {exception.Message}");
-        }
-
-        try
-        {
-            drawStats = await WebDataService.GetDrawStatsList();
-        }
-        catch (Exception exception) when (
-            exception is HkjcNoInformationException || exception is HttpRequestException)
-        {
-            missingData.Add($"draw stats: {exception.Message}");
-        }
+        jockeyRanking = await TryFetch("jockey ranking",
+            () => WebDataService.GetJockeyRankingTable("Current")) ?? jockeyRanking;
+        trainerRanking = await TryFetch("trainer ranking",
+            () => WebDataService.GetTrainerRankingTable("Current")) ?? trainerRanking;
+        drawStats = await TryFetch("draw stats",
+            () => WebDataService.GetDrawStatsList()) ?? drawStats;
     }
-    RaceEntryMeeting? raceEntries = null;
-    JockeyRideSchedule? jockeyRideSchedule = null;
-    TrainerEntrySchedule? trainerEntrySchedule = null;
-    TrackworkMeeting? trackworkMeeting = null;
-    List<VeterinaryRecord>? veterinaryRecords = null;
-    List<ExceptionalFactorEntry>? exceptionalFactors = null;
-    FormLineReport? formLineReport = null;
-    RaceReportFull? raceReportFull = null;
+
+    var raceEntries = await TryFetch("race entries",
+        () => WebDataService.GetRaceEntryMeeting(raceDate, course));
+    var jockeyRideSchedule = await TryFetch("jockey rides",
+        () => WebDataService.GetJockeyRideSchedule(raceDate, course));
+    var trainerEntrySchedule = await TryFetch("trainer entries",
+        () => WebDataService.GetTrainerEntrySchedule(raceDate, course));
+    var trackworkMeeting = await TryFetch("trackwork",
+        () => WebDataService.GetTrackworkMeeting(raceDate, course, 1));
+    var veterinaryRecords = await TryFetch("veterinary records",
+        () => WebDataService.GetVeterinaryRecords(raceDate, course, 1));
+    var exceptionalFactors = await TryFetch("exceptional factors",
+        () => WebDataService.GetExceptionalFactors(raceDate, course, 1));
+    var formLineReport = await TryFetch("form line",
+        () => WebDataService.GetFormLineReport(raceDate, course, 1));
+    var raceFixture = await TryFetch("fixture",
+        () => WebDataService.GetRaceFixture(raceDate.Year, raceDate.Month));
+
     BarrierTrialMeeting? barrierTrialMeeting = null;
-    RaceFixture? raceFixture = null;
     List<FavouriteStatistics>? jockeyFavouriteStats = null;
     List<FavouriteStatistics>? trainerFavouriteStats = null;
     List<HorseLatestUpdate>? latestHorseUpdates = null;
     List<ChallengePersonStatistics>? jockeyChallengeStats = null;
     List<ChallengePersonStatistics>? trainerChallengeStats = null;
-    List<DeclaredStarterVeterinaryRecord>? declaredStarterVeterinaryRecords = null;
-
-    try
-    {
-        raceEntries = await WebDataService.GetRaceEntryMeeting(raceDate, course);
-    }
-    catch (HkjcNoInformationException exception)
-    {
-        missingData.Add($"race entries: {exception.Message}");
-    }
-
-    try
-    {
-        jockeyRideSchedule = await WebDataService.GetJockeyRideSchedule(raceDate, course);
-    }
-    catch (HkjcNoInformationException exception)
-    {
-        missingData.Add($"jockey rides: {exception.Message}");
-    }
-
-    try
-    {
-        trainerEntrySchedule = await WebDataService.GetTrainerEntrySchedule(raceDate, course);
-    }
-    catch (HkjcNoInformationException exception)
-    {
-        missingData.Add($"trainer entries: {exception.Message}");
-    }
-
-    try
-    {
-        trackworkMeeting = await WebDataService.GetTrackworkMeeting(raceDate, course, 1);
-    }
-    catch (HkjcNoInformationException exception)
-    {
-        missingData.Add($"trackwork: {exception.Message}");
-    }
-
-    try
-    {
-        veterinaryRecords = await WebDataService.GetVeterinaryRecords(raceDate, course, 1);
-    }
-    catch (HkjcNoInformationException exception)
-    {
-        missingData.Add($"veterinary records: {exception.Message}");
-    }
-
-    try
-    {
-        exceptionalFactors = await WebDataService.GetExceptionalFactors(raceDate, course, 1);
-    }
-    catch (HkjcNoInformationException exception)
-    {
-        missingData.Add($"exceptional factors: {exception.Message}");
-    }
-
-    try
-    {
-        formLineReport = await WebDataService.GetFormLineReport(raceDate, course, 1);
-    }
-    catch (HkjcNoInformationException exception)
-    {
-        missingData.Add($"form line: {exception.Message}");
-    }
-
-    try
-    {
-        raceFixture = await WebDataService.GetRaceFixture(raceDate.Year, raceDate.Month);
-    }
-    catch (HkjcNoInformationException exception)
-    {
-        missingData.Add($"fixture: {exception.Message}");
-    }
-
     if (!isPastMeeting)
     {
-        try
-        {
-            barrierTrialMeeting = await WebDataService.GetBarrierTrialMeeting();
-        }
-        catch (HkjcNoInformationException exception)
-        {
-            missingData.Add($"barrier trials: {exception.Message}");
-        }
-
-        try
-        {
-            jockeyFavouriteStats = await WebDataService.GetJockeyFavouriteStatistics("Current");
-            trainerFavouriteStats = await WebDataService.GetTrainerFavouriteStatistics("Current");
-        }
-        catch (HkjcNoInformationException exception)
-        {
-            missingData.Add($"favourite statistics: {exception.Message}");
-        }
-
-        try
-        {
-            latestHorseUpdates = await WebDataService.GetLatestHorseUpdates("List/dstr");
-        }
-        catch (HkjcNoInformationException exception)
-        {
-            missingData.Add($"latest horse updates: {exception.Message}");
-        }
-
-        try
-        {
-            jockeyChallengeStats = await WebDataService.GetJockeyChallengeStatistics(raceDate);
-            trainerChallengeStats = await WebDataService.GetTrainerChallengeStatistics(raceDate);
-        }
-        catch (HkjcNoInformationException exception)
-        {
-            missingData.Add($"challenge statistics: {exception.Message}");
-        }
+        barrierTrialMeeting = await TryFetch("barrier trials",
+            () => WebDataService.GetBarrierTrialMeeting());
+        // Paired fetches are separate so one failure cannot mask the other
+        // dataset as missing while it is present, or vice versa (#30).
+        jockeyFavouriteStats = await TryFetch("jockey favourite statistics",
+            () => WebDataService.GetJockeyFavouriteStatistics("Current"));
+        trainerFavouriteStats = await TryFetch("trainer favourite statistics",
+            () => WebDataService.GetTrainerFavouriteStatistics("Current"));
+        latestHorseUpdates = await TryFetch("latest horse updates",
+            () => WebDataService.GetLatestHorseUpdates("List/dstr"));
+        jockeyChallengeStats = await TryFetch("jockey challenge statistics",
+            () => WebDataService.GetJockeyChallengeStatistics(raceDate));
+        trainerChallengeStats = await TryFetch("trainer challenge statistics",
+            () => WebDataService.GetTrainerChallengeStatistics(raceDate));
     }
 
-    try
-    {
-        declaredStarterVeterinaryRecords =
-            await WebDataService.GetDeclaredStarterVeterinaryRecords(raceDate, course);
-    }
-    catch (HkjcNoInformationException exception)
-    {
-        missingData.Add($"declared starter veterinary records: {exception.Message}");
-    }
+    var declaredStarterVeterinaryRecords = await TryFetch(
+        "declared starter veterinary records",
+        () => WebDataService.GetDeclaredStarterVeterinaryRecords(raceDate, course));
 
     foreach (var card in cards)
     {
-        try
+        var odds = await TryFetch($"race {card.raceNo} odds",
+            () => WebDataService.GetRaceOdds(raceDate, course, card.raceNo));
+        if (odds != null)
         {
-            raceOdds.Add(await WebDataService.GetRaceOdds(raceDate, course, card.raceNo));
-        }
-        catch (HkjcNoInformationException exception)
-        {
-            missingData.Add($"race {card.raceNo} odds: {exception.Message}");
-        }
-        catch (HttpRequestException exception)
-        {
-            missingData.Add($"race {card.raceNo} odds: {exception.Message}");
+            raceOdds.Add(odds);
         }
     }
 
+    RaceReportFull? raceReportFull = null;
     if (raceDate.Date <= DateTime.Today)
     {
         foreach (var card in cards)
         {
-            try
+            var result = await TryFetch($"race {card.raceNo} result",
+                () => WebDataService.GetRaceResult(raceDate, course, card.raceNo));
+            if (result != null)
             {
-                raceResults.Add(await WebDataService.GetRaceResult(raceDate, course, card.raceNo));
-            }
-            catch (HkjcNoInformationException)
-            {
-                // A past fixture can have no published result or an incomplete card.
+                raceResults.Add(result);
             }
         }
 
-        try
-        {
-            raceReportFull = await WebDataService.GetRaceReportFull(raceDate, course);
-        }
-        catch (HkjcNoInformationException exception)
-        {
-            missingData.Add($"race report: {exception.Message}");
-        }
+        raceReportFull = await TryFetch("race report",
+            () => WebDataService.GetRaceReportFull(raceDate, course));
     }
 
     var snapshot = new
@@ -321,23 +233,80 @@ try
 
     if (cards.Count == 0)
     {
-        Environment.ExitCode = 1;
+        return 1;
     }
+
+    // A partial snapshot must not look like complete success to scripts.
+    return missingData.Count > 0 ? 2 : 0;
 }
 catch (Exception exception) when (
     exception is HkjcNoInformationException ||
     exception is HttpRequestException)
 {
     Console.Error.WriteLine($"HKJC scan failed: {exception.Message}");
-    Environment.ExitCode = 1;
+    return 1;
 }
 
+static void PrintUsage()
+{
+    Console.Error.WriteLine(
+        "Usage: JCDataExtractor [--date yyyy-MM-dd] [--course ST|HV] [--output path] [--help]");
+    Console.Error.WriteLine(
+        "Without --date, the next published race meeting is used. " +
+        "Exit codes: 0 complete, 2 partial snapshot, 1 failure, 64 bad arguments.");
+}
+
+/// <summary>
+/// Strict argument parsing (review #13): only known options, each requiring
+/// a value (--option value or --option=value); unknown options, missing
+/// values and stray positional arguments are errors, not silent shifts.
+/// </summary>
 static Dictionary<string, string> ParseArguments(string[] arguments)
 {
-    var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-    for (var i = 0; i < arguments.Length - 1; i += 2)
+    var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        result[arguments[i]] = arguments[i + 1];
+        "--date", "--course", "--output"
+    };
+    var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    for (var i = 0; i < arguments.Length; i++)
+    {
+        var argument = arguments[i];
+        if (argument is "--help" or "-h")
+        {
+            result["--help"] = "true";
+            continue;
+        }
+
+        var equalsIndex = argument.IndexOf('=');
+        var name = equalsIndex >= 0 ? argument[..equalsIndex] : argument;
+        if (!known.Contains(name))
+        {
+            throw new ArgumentException($"Unknown option '{argument}'.");
+        }
+
+        string value;
+        if (equalsIndex >= 0)
+        {
+            value = argument[(equalsIndex + 1)..];
+        }
+        else if (i + 1 < arguments.Length && !arguments[i + 1].StartsWith("--", StringComparison.Ordinal))
+        {
+            value = arguments[++i];
+        }
+        else
+        {
+            throw new ArgumentException($"Option '{name}' requires a value.");
+        }
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new ArgumentException($"Option '{name}' requires a non-empty value.");
+        }
+
+        if (!result.TryAdd(name, value))
+        {
+            throw new ArgumentException($"Option '{name}' was given more than once.");
+        }
     }
 
     return result;

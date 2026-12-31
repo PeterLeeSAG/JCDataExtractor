@@ -35,21 +35,21 @@
         /// <summary>
         /// 勝出率%
         /// </summary>
-        public int percentW { get; set; }
+        public double percentW { get; set; }
 
         /// <summary>
         /// 入Q率%
         /// </summary>
-        public int percentQ { get; set; }
+        public double percentQ { get; set; }
 
         /// <summary>
         /// 上名率%
         /// </summary>
-        public int percentP { get; set; }
+        public double percentP { get; set; }
 
         /// <summary>
         /// 前4名率%
         /// </summary>
-        public int percentF { get; set; }
+        public double percentF { get; set; }
     }
 }
