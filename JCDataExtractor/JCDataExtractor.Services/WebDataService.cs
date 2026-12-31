@@ -2084,6 +2084,30 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             var document = await GetDocumentAsync(url);
             var bodyText = NormalizeText(document.DocumentNode.InnerText);
 
+            // HKJC silently falls back to the latest completed meeting
+            // when results for the requested date are not published yet
+            // (e.g. importing on race morning). Verify the page really is
+            // the requested meeting, otherwise every race gets the same
+            // wrong field labelled as its result.
+            var meetingMatch = Regex.Match(bodyText,
+                @"Race Meeting:\s*(\d{2})/(\d{2})/(\d{4})\s+(Sha Tin|Happy Valley)",
+                RegexOptions.IgnoreCase);
+            if (meetingMatch.Success)
+            {
+                var pageDate = new DateTime(
+                    int.Parse(meetingMatch.Groups[3].Value),
+                    int.Parse(meetingMatch.Groups[2].Value),
+                    int.Parse(meetingMatch.Groups[1].Value));
+                var pageCourse = meetingMatch.Groups[4].Value
+                    .StartsWith("Sha", StringComparison.OrdinalIgnoreCase) ? "ST" : "HV";
+                if (pageDate != raceDate.Date || pageCourse != course)
+                {
+                    throw new HkjcNoInformationException(
+                        $"HKJC results for {date} at {course} race {raceNo} are not " +
+                        $"published yet (page shows {pageDate:yyyy/MM/dd} {pageCourse})");
+                }
+            }
+
             var result = new RaceResult
             {
                 raceDate = raceDate,
@@ -3101,6 +3125,24 @@ query rw_TrainersEntries ($dates: [String!]) {
             var url = $"{BaseUrl}/en-us/local/information/racereportfull?RaceDate={date}&Racecourse={course}";
             var document = await GetDocumentAsync(url);
             var bodyText = NormalizeText(document.DocumentNode.InnerText);
+
+            // Same silent fallback as results: unpublished report returns
+            // the latest completed meeting. Verify the page date.
+            var meetingMatch = Regex.Match(bodyText,
+                @"Race Meeting:\s*(\d{2})/(\d{2})/(\d{4})");
+            if (meetingMatch.Success)
+            {
+                var pageDate = new DateTime(
+                    int.Parse(meetingMatch.Groups[3].Value),
+                    int.Parse(meetingMatch.Groups[2].Value),
+                    int.Parse(meetingMatch.Groups[1].Value));
+                if (pageDate != raceDate.Date)
+                {
+                    throw new HkjcNoInformationException(
+                        $"HKJC race report for {date} at {course} is not " +
+                        $"published yet (page shows {pageDate:yyyy/MM/dd})");
+                }
+            }
             var result = new RaceReportFull
             {
                 raceDate = raceDate,
