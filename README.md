@@ -72,7 +72,12 @@ dotnet run --project JCDataExtractor.Web
 
 Then open the printed URL. Phase 1 screens: Dashboard, Import (live
 per-dataset progress + history), Meetings → Race (check imported
-entries/results/odds), and Data Quality. Imported snapshots are stored
+entries/results/odds), and Data Quality. Phase 2 adds Horses, Jockeys
+and Trainers: lists aggregated from imported meetings, detail pages
+with imported appearances, and a Refresh-from-HKJC profile load
+(rating/performance/trackwork/veterinary/movement for horses;
+profile/win statistics/riding or runner records for people), using the
+same per-batch stopper and Stop button as the import. Imported snapshots are stored
 as JSON files under `JCDataExtractor.Web/data/snapshots/` (configurable
 via `SnapshotDirectory` in `appsettings.json`) behind an
 `ISnapshotStore` interface, so a Dapper/SQL Server store can replace the

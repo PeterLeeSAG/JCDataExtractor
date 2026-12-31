@@ -1,0 +1,209 @@
+@page "/horses/{Id}"
+@rendermode InteractiveServer
+@inject EntityIndex Index
+@inject ProfileService Profiles
+
+<PageTitle>Horse · JCDataExtractor</PageTitle>
+<p><a href="horses">← Horses</a></p>
+
+@if (_summary != null)
+{
+    <h1>@_summary.Name <small>(@_summary.BrandNo)</small></h1>
+    <p class="sub">Trainer @_summary.Trainer · @_summary.Appearances imported appearances ·
+        @_summary.Wins wins · last rating @_summary.LastRating</p>
+}
+else
+{
+    <h1>Horse @Id</h1>
+    <p class="sub">Not in imported meetings yet — refresh from HKJC to load its profile.</p>
+}
+
+<div class="row">
+    <label>Stopper between batches
+        <input type="number" min="0" step="100" style="width:90px" @bind="_batchDelayMs" /> ms
+    </label>
+    <button class="btn" disabled="@_running" @onclick="RefreshAsync">
+        @(_running ? "Refreshing…" : "↻ Refresh from HKJC")
+    </button>
+    <button class="btn ghost" disabled="@(!_running)" @onclick="() => _stopSource?.Cancel()">■ Stop</button>
+</div>
+
+@if (_progress.Count > 0)
+{
+    <ul class="check">
+        @foreach (var step in _progress)
+        {
+            <li>@(step.Succeeded ? "✅" : "⚠️") @step.Dataset
+                @if (!step.Succeeded) { <small>— @step.Detail</small> }</li>
+        }
+    </ul>
+}
+@if (_error != null)
+{
+    <div class="note">@_error</div>
+}
+
+@if (_profile?.Record != null)
+{
+    var info = _profile.Record.info;
+    <div class="grid">
+        <div class="card"><div class="lab">Current rating</div>
+            <div class="big">@info.currentRating</div>
+            <p>Season start @info.startofSeasonRating<br />Age @info.age · @info.sex · @info.countryOrigin</p></div>
+        <div class="card"><div class="lab">Record (1-2-3-starts)</div>
+            <div class="big">@string.Join("-", info.countFirstThreeAndStarts)</div>
+            <p>Season stakes HK$@info.seasonStakes.ToString("N0")<br />Total stakes HK$@info.totalStakes.ToString("N0")</p></div>
+        <div class="card"><div class="lab">Breeding / owner</div>
+            <p>Sire @info.sire<br />Dam @info.dam (by @info.damSire)<br />Owner @info.owner</p></div>
+    </div>
+
+    <div class="tabs">
+        <button class="@(_tab == "ratings" ? "on" : "")" @onclick='() => _tab = "ratings"'>Rating history</button>
+        <button class="@(_tab == "performance" ? "on" : "")" @onclick='() => _tab = "performance"'>Performance</button>
+        <button class="@(_tab == "trackwork" ? "on" : "")" @onclick='() => _tab = "trackwork"'>Trackwork</button>
+        <button class="@(_tab == "vet" ? "on" : "")" @onclick='() => _tab = "vet"'>Veterinary</button>
+        <button class="@(_tab == "movement" ? "on" : "")" @onclick='() => _tab = "movement"'>Movement</button>
+    </div>
+
+    @if (_tab == "ratings")
+    {
+        <div class="scroll"><table>
+            <thead><tr><th>Date</th><th class="num">Rating</th><th>Placing</th><th>Course</th>
+                <th>Track</th><th class="num">Dist</th><th>Going</th><th>Class</th><th class="num">Body wt</th></tr></thead>
+            <tbody>
+            @foreach (var r in _profile.RatingRecords)
+            {
+                <tr><td>@r.raceDate.ToString("d MMM yyyy")</td><td class="num">@r.rating</td>
+                    <td>@r.placing</td><td>@r.raceCourse</td><td>@r.track</td>
+                    <td class="num">@r.distance</td><td>@r.going</td><td>@r.raceClass</td>
+                    <td class="num">@r.bodyWeight</td></tr>
+            }
+            </tbody></table></div>
+    }
+    else if (_tab == "performance")
+    {
+        <div class="scroll"><table>
+            <thead><tr><th>Category</th><th>Surface</th><th>Distance</th><th class="num">Runs</th>
+                <th class="num">Wins</th><th class="num">2nd</th><th class="num">3rd</th><th class="num">Unplaced</th></tr></thead>
+            <tbody>
+            @foreach (var r in _profile.PerformanceRecords)
+            {
+                <tr><td>@r.performanceCategory</td><td>@r.surface</td><td>@r.distance</td>
+                    <td class="num">@r.runs</td><td class="num">@r.wins</td><td class="num">@r.seconds</td>
+                    <td class="num">@r.thirds</td><td class="num">@r.unplaced</td></tr>
+            }
+            </tbody></table></div>
+    }
+    else if (_tab == "trackwork")
+    {
+        <div class="scroll"><table>
+            <thead><tr><th>Date</th><th>Type</th><th>Course</th><th>Track</th><th>Workout</th><th>Gear</th><th>Jockey</th></tr></thead>
+            <tbody>
+            @foreach (var r in _profile.TrackworkRecords)
+            {
+                <tr><td>@r.workDate.ToString("d MMM yyyy")</td><td>@r.workType</td><td>@r.raceCourse</td>
+                    <td>@r.track</td><td>@r.workout</td><td>@r.gear</td><td>@r.jockey</td></tr>
+            }
+            </tbody></table></div>
+    }
+    else if (_tab == "vet")
+    {
+        <div class="scroll"><table>
+            <thead><tr><th>Date</th><th>Details</th><th>Passed on</th></tr></thead>
+            <tbody>
+            @foreach (var r in _profile.VeterinaryRecords)
+            {
+                <tr><td>@r.recordDate.ToString("d MMM yyyy")</td><td>@r.details</td>
+                    <td>@(r.passedOnDate == default ? "—" : r.passedOnDate.ToString("d MMM yyyy"))</td></tr>
+            }
+            </tbody></table></div>
+    }
+    else
+    {
+        <div class="scroll"><table>
+            <thead><tr><th>From</th><th>To</th><th>Arrival</th></tr></thead>
+            <tbody>
+            @foreach (var r in _profile.MovementRecords)
+            {
+                <tr><td>@r.fromLocation</td><td>@r.toLocation</td>
+                    <td>@r.arrivalDate.ToString("d MMM yyyy")</td></tr>
+            }
+            </tbody></table></div>
+    }
+}
+
+<h2>Imported appearances</h2>
+@if (_appearances == null)
+{
+    <p>Loading…</p>
+}
+else if (_appearances.Count == 0)
+{
+    <p>None in imported meetings.</p>
+}
+else
+{
+    <div class="scroll"><table>
+        <thead><tr><th>Date</th><th>Course</th><th class="num">Race</th><th>Jockey</th><th>Trainer</th>
+            <th class="num">Rating</th><th class="num">Draw</th><th class="num">Placing</th><th class="num">Win odds</th><th></th></tr></thead>
+        <tbody>
+        @foreach (var a in _appearances)
+        {
+            <tr><td>@a.RaceDate.ToString("d MMM yyyy")</td><td>@a.RaceCourse</td><td class="num">@a.RaceNo</td>
+                <td>@a.Jockey</td><td>@a.Trainer</td><td class="num">@a.Rating</td><td class="num">@a.Draw</td>
+                <td class="num">@(a.Placing?.ToString() ?? "—")</td>
+                <td class="num">@(a.WinOdds?.ToString("0.0") ?? "—")</td>
+                <td><a href="meetings/@a.SnapshotId/race/@a.RaceNo">Race →</a></td></tr>
+        }
+        </tbody></table></div>
+}
+
+@code {
+    [Parameter] public string Id { get; set; } = string.Empty;
+
+    private HorseSummary? _summary;
+    private IReadOnlyList<HorseAppearance>? _appearances;
+    private HorseProfile? _profile;
+    private readonly List<ImportProgress> _progress = new();
+    private bool _running;
+    private int _batchDelayMs = 500;
+    private string? _error;
+    private string _tab = "ratings";
+    private CancellationTokenSource? _stopSource;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _summary = (await Index.HorsesAsync())
+            .FirstOrDefault(h => string.Equals(h.Id, Id, StringComparison.OrdinalIgnoreCase));
+        _appearances = await Index.HorseAppearancesAsync(Id);
+    }
+
+    private async Task RefreshAsync()
+    {
+        _running = true;
+        _error = null;
+        _progress.Clear();
+        _stopSource = new CancellationTokenSource();
+        var progress = new Progress<ImportProgress>(step =>
+        {
+            _progress.Add(step);
+            InvokeAsync(StateHasChanged);
+        });
+        try
+        {
+            _profile = await Profiles.GetHorseProfileAsync(
+                Id, progress, _stopSource.Token,
+                new ImportOptions { BatchDelay = TimeSpan.FromMilliseconds(Math.Max(0, _batchDelayMs)) });
+        }
+        catch (OperationCanceledException)
+        {
+            _error = "Refresh stopped by user.";
+        }
+        finally
+        {
+            _running = false;
+            _stopSource?.Dispose();
+            _stopSource = null;
+        }
+    }
+}

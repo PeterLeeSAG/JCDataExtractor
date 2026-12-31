@@ -1,0 +1,52 @@
+@page "/jockeys"
+@rendermode InteractiveServer
+@inject EntityIndex Index
+@inject NavigationManager Navigation
+
+<PageTitle>Jockeys · JCDataExtractor</PageTitle>
+<h1>Jockeys</h1>
+<p class="sub">From imported meetings — open a Jockey to refresh the full profile from HKJC.</p>
+
+<div class="row">
+    <input type="search" placeholder="Search name…" style="min-width:240px"
+           @bind="_search" @bind:event="oninput" />
+    <span class="grow"></span><small>@Filtered.Count() jockeys</small>
+</div>
+<br />
+
+@if (_people == null)
+{
+    <p>Loading…</p>
+}
+else if (_people.Count == 0)
+{
+    <p>None yet — <a href="import">import a meeting</a> first.</p>
+}
+else
+{
+    <div class="scroll"><table>
+        <thead><tr><th>Name</th><th class="num">Appearances</th><th class="num">Wins</th><th>Last seen</th></tr></thead>
+        <tbody>
+        @foreach (var person in Filtered)
+        {
+            <tr class="clickable" @onclick="() => Open(person.Id)">
+                <td>@person.Name</td><td class="num">@person.Appearances</td>
+                <td class="num">@person.Wins</td><td>@person.LastSeen.ToString("d MMM yyyy")</td>
+            </tr>
+        }
+        </tbody>
+    </table></div>
+}
+
+@code {
+    private IReadOnlyList<PersonSummary>? _people;
+    private string _search = string.Empty;
+
+    private IEnumerable<PersonSummary> Filtered => (_people ?? Array.Empty<PersonSummary>())
+        .Where(p => _search == string.Empty ||
+                    p.Name.Contains(_search, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync() => _people = await Index.JockeysAsync();
+
+    private void Open(string id) => Navigation.NavigateTo($"jockeys/{Uri.EscapeDataString(id)}");
+}

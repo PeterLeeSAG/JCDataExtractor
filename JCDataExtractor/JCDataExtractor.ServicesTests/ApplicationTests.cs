@@ -92,6 +92,47 @@ namespace JCDataExtractor.Services.Tests
         }
 
         [TestMethod()]
+        public async Task EntityIndexAggregatesImportedSnapshots()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new JsonSnapshotStore(directory);
+                var snapshot = SampleSnapshot();
+                snapshot.RaceResults.Add(new RaceResult
+                {
+                    raceNo = 5,
+                    entries = new List<RaceResultEntry>
+                    {
+                        new() { placing = 1, horseId = "H1", jockeyId = "PZ", trainerId = "CAS" }
+                    }
+                });
+                snapshot.Cards[0].RaceCardEntries[0].jockeyId = "PZ";
+                snapshot.Cards[0].RaceCardEntries[0].trainerId = "CAS";
+                await store.SaveAsync(snapshot);
+
+                var index = new EntityIndex(store);
+                var horses = await index.HorsesAsync();
+                Assert.AreEqual(2, horses.Count);
+                Assert.AreEqual(1, horses.Single(h => h.Id == "H1").Wins);
+
+                var appearances = await index.HorseAppearancesAsync("H1");
+                Assert.AreEqual(1, appearances.Count);
+                Assert.AreEqual(1, appearances[0].Placing);
+
+                var jockeys = await index.JockeysAsync();
+                Assert.AreEqual(1, jockeys.Single(j => j.Id == "PZ").Wins);
+            }
+            finally
+            {
+                if (Directory.Exists(directory))
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+            }
+        }
+
+        [TestMethod()]
         public void SnapshotStatusReflectsMissingData()
         {
             var snapshot = SampleSnapshot();
