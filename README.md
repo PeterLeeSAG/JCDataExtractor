@@ -36,6 +36,7 @@ non-empty), `1` failure/no race cards, `64` bad arguments.
 | `JCDataExtractor.Application` | Import pipeline (`MeetingImportService`), snapshot store, data-quality validation |
 | `JCDataExtractor` | Console app that builds the JSON meeting snapshot |
 | `JCDataExtractor.Web` | Blazor web UI: dashboard, import, check imported meetings/races, data quality |
+| `JCDataExtractor.ML` | ML.NET win-probability training + walk-forward backtest prototype (Phase 5) |
 | `JCDataExtractor.ServicesTests` | Offline unit tests + live integration tests |
 
 ## Extractors
