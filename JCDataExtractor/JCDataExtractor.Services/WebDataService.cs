@@ -2720,6 +2720,62 @@ query rw_JockeysRides ($dates: [String!]) {
 
             if (result.jockeyRows.Count == 0)
             {
+                // The GraphQL query is rejected by HKJC's whitelist
+                // (WHITELIST_ERROR) and the rides page is a JS shell, so
+                // derive the schedule from the race cards, which carry
+                // jockey + horse per entry. Season win/place counts are
+                // not on the cards and stay zero.
+                var cards = await GetRaceCardsForMeeting(raceDate, course);
+                var byJockey = new Dictionary<string, JockeyRideRow>(
+                    StringComparer.OrdinalIgnoreCase);
+                foreach (var card in cards.OrderBy(c => c.raceNo))
+                {
+                    if (!result.raceHeaders.Any(h => h.raceNo == card.raceNo))
+                    {
+                        result.raceHeaders.Add(new ScheduledRaceHeader
+                        {
+                            raceNo = card.raceNo,
+                            distance = ParseInt(card.distance)
+                        });
+                    }
+
+                    foreach (var entry in card.RaceCardEntries ?? new())
+                    {
+                        if (string.IsNullOrWhiteSpace(entry.jockey))
+                        {
+                            continue;
+                        }
+
+                        var key = string.IsNullOrWhiteSpace(entry.jockeyId)
+                            ? entry.jockey : entry.jockeyId;
+                        if (!byJockey.TryGetValue(key, out var row))
+                        {
+                            row = new JockeyRideRow
+                            {
+                                jockeyId = entry.jockeyId,
+                                jockeyName = entry.jockey
+                            };
+                            byJockey[key] = row;
+                        }
+
+                        row.rides.Add(new ScheduledHorse
+                        {
+                            raceNo = card.raceNo,
+                            horseId = entry.horseId,
+                            horseName = entry.horseName
+                        });
+                        row.totalRides = row.rides.Count;
+                    }
+                }
+
+                result.jockeyRows = byJockey.Values
+                    .OrderByDescending(r => r.totalRides)
+                    .ThenBy(r => r.jockeyName)
+                    .ToList();
+            }
+
+            if (result.jockeyRows.Count == 0)
+            {
                 throw new HkjcNoInformationException($"HKJC returned no jockey rides for {date} at {course}");
             }
 
@@ -3334,7 +3390,11 @@ query rw_TrainersEntries ($dates: [String!]) {
                     }
 
                     var horseLink = cells[0].SelectSingleNode(".//a[@href]");
-                    if (horseLink == null)
+                    var horseName = horseLink == null
+                        ? Text(cells[0])
+                        : NormalizeText(horseLink.InnerText);
+                    if (string.IsNullOrWhiteSpace(horseName) ||
+                        horseName.Equals("Horse", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
@@ -3342,8 +3402,10 @@ query rw_TrainersEntries ($dates: [String!]) {
                     var jockeyLink = cells[4].SelectSingleNode(".//a[@href]");
                     var entry = new FormLineEntry
                     {
-                        horseId = GetQueryValue(horseLink.GetAttributeValue("href", string.Empty), "horseid") ?? string.Empty,
-                        horseName = NormalizeText(horseLink.InnerText),
+                        horseId = horseLink == null
+                            ? string.Empty
+                            : GetQueryValue(horseLink.GetAttributeValue("href", string.Empty), "horseid") ?? string.Empty,
+                        horseName = horseName,
                         bodyWeight = ParseInt(Text(cells[1]).Split('(').FirstOrDefault()),
                         rating = ParseInt(Text(cells[2]).Split('(').FirstOrDefault()),
                         draw = ParseInt(Text(cells[3]).Split('(').FirstOrDefault()),
@@ -3411,7 +3473,9 @@ query rw_TrainersEntries ($dates: [String!]) {
                 foreach (var row in table.SelectNodes(".//tr") ?? new HtmlNodeCollection(null))
                 {
                     var cells = DirectCells(row);
-                    if (cells.Length < 11)
+                    // Live table: No, Name, Barrier Trial, Gallop, Trotting,
+                    // Swimming, Treadmill, Aqua Walker, Spelling, All = 10.
+                    if (cells.Length < 10)
                     {
                         continue;
                     }
@@ -4403,8 +4467,10 @@ query rw_TrainersEntries ($dates: [String!]) {
                                   new HtmlNodeCollection(null))
             {
                 var tableText = NormalizeText(table.InnerText);
+                // Live calendar header is abbreviated: "Sun Mon Tue ...".
                 if (!tableText.Contains("Sunday", StringComparison.OrdinalIgnoreCase) &&
-                    !tableText.Contains("Monday", StringComparison.OrdinalIgnoreCase))
+                    !tableText.Contains("Monday", StringComparison.OrdinalIgnoreCase) &&
+                    !tableText.Contains("Sun Mon", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -4412,8 +4478,17 @@ query rw_TrainersEntries ($dates: [String!]) {
                 var cellPosition = 0;
                 foreach (var cell in table.SelectNodes(".//td") ?? new HtmlNodeCollection(null))
                 {
-                    var position = cellPosition++;
                     var cellText = NormalizeText(cell.InnerText);
+                    // Header row ("1/2027", "Sun", "Mon", ...) is not a day
+                    // cell; counting it shifts every date by a week.
+                    if (cellText is "Sun" or "Mon" or "Tue" or "Wed" or "Thu"
+                            or "Fri" or "Sat" ||
+                        Regex.IsMatch(cellText, @"^\d{1,2}/\d{4}$"))
+                    {
+                        continue;
+                    }
+
+                    var position = cellPosition++;
                     var dayMatch = Regex.Match(cellText, @"^\s*(\d{1,2})");
                     if (!dayMatch.Success)
                     {
@@ -4751,7 +4826,9 @@ query rw_TrainersEntries ($dates: [String!]) {
                     {
                         raceNo = currentRaceNo,
                         horseNo = ParseInt(Text(cells.ElementAtOrDefault(1))),
-                        horseId = GetQueryValue(horseLink.GetAttributeValue("href", string.Empty), "horseid") ?? string.Empty,
+                        horseId = horseLink == null
+                            ? string.Empty
+                            : GetQueryValue(horseLink.GetAttributeValue("href", string.Empty), "horseid") ?? string.Empty,
                         horseName = NormalizeText(horseLink.InnerText),
                         brandNo = Text(cells.ElementAtOrDefault(3)),
                         recordDate = recordDate,
