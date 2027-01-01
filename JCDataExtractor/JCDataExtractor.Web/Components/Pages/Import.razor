@@ -20,6 +20,7 @@
         <label>Stopper between batches
             <input type="number" min="0" step="100" style="width:90px" @bind="_batchDelayMs" /> ms
         </label>
+        <label><input type="checkbox" @bind="_reimport" /> Re-import existing meeting</label>
         <span class="grow"></span>
         <button class="btn" disabled="@_running" @onclick="RunImportAsync">
             @(_running ? "Importing…" : "▶ Run import")
@@ -49,7 +50,7 @@
     }
     @if (_savedId != null)
     {
-        <div class="note"><b>@_savedStatus snapshot saved.</b>
+        <div class="note"><b>@(_skipped ? "Already imported; using existing" : "Saved") @_savedStatus snapshot.</b>
             <a href="meetings/@_savedId">Review imported data →</a></div>
     }
     @if (_error != null)
@@ -95,6 +96,8 @@ else
     private DateTime _date = DateTime.Today;
     private string _course = "HV";
     private bool _running;
+    private bool _reimport;
+    private bool _skipped;
     private int _batchDelayMs = 500;
     private CancellationTokenSource? _stopSource;
     private string? _savedId;
@@ -118,6 +121,7 @@ else
     {
         _running = true;
         _savedId = null;
+        _skipped = false;
         _error = null;
         _progress.Clear();
         _stopSource = new CancellationTokenSource();
@@ -132,18 +136,31 @@ else
             {
                 BatchDelay = TimeSpan.FromMilliseconds(Math.Max(0, _batchDelayMs))
             };
+            if (!_reimport)
+            {
+                _runs = await Store.ListAsync(_stopSource.Token);
+                var existing = _runs.FirstOrDefault(run => run.RaceDate.Date == _date.Date &&
+                    run.RaceCourse == _course && run.RaceCount > 0);
+                if (existing != null)
+                {
+                    _savedId = existing.Id;
+                    _savedStatus = existing.Status;
+                    _skipped = true;
+                    return;
+                }
+            }
             var snapshot = await ImportService.ImportAsync(
                 _date, _course, progress, _stopSource.Token, options);
-            _savedId = await Store.SaveAsync(snapshot);
+            _savedId = await Store.SaveAsync(snapshot, _stopSource.Token);
             _savedStatus = snapshot.Status;
             _runs = await Store.ListAsync();
         }
         catch (OperationCanceledException)
         {
-            _error = "Import stopped by user; partial data was not saved.";
+            _error = "Meeting import stopped; no meeting snapshot was saved. Previously saved entity history is retained.";
         }
         catch (Exception exception) when (
-            exception is HttpRequestException || exception is InvalidOperationException)
+            exception is HttpRequestException or InvalidOperationException or SqlException or IOException)
         {
             _error = exception.Message;
         }

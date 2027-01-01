@@ -1,5 +1,7 @@
 using JCDataExtractor.Application;
 using JCDataExtractor.Models;
+using JCDataExtractor.Services;
+using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace JCDataExtractor.Services.Tests
@@ -141,6 +143,66 @@ namespace JCDataExtractor.Services.Tests
             Assert.AreEqual("Complete", snapshot.Status);
             snapshot.Cards.Clear();
             Assert.AreEqual("Failed", snapshot.Status);
+        }
+
+        [TestMethod]
+        public void TrainerHistoryKeepsEveryHorseAndUpdatesTheSameRaceRegardlessOfUrlFormatting()
+        {
+            const string firstUrl = "https://racing.hkjc.com/en-us/local/information/localresults?RaceDate=2025/01/05&Racecourse=ST&RaceNo=1";
+            const string reorderedUrl = "https://racing.hkjc.com/zh-hk/local/information/localresults?raceno=1&racecourse=ST&racedate=2025-01-05";
+            var profile = new TrainerProfileData(null, null, new[]
+            {
+                new RunnerRecord { raceURL = firstUrl, horse = "ALPHA", placing = "1" },
+                new RunnerRecord { raceURL = firstUrl, horse = "BETA", placing = "3" },
+                new RunnerRecord { raceURL = reorderedUrl, horse = " alpha ", placing = "2" }
+            }, Array.Empty<string>());
+            var rows = ProfileHistoryRecords.Create(profile);
+            Assert.AreEqual(2, rows.Count);
+            Assert.IsTrue(rows.Any(row => JsonSerializer.Deserialize<RunnerRecord>(
+                row.Json, JsonSnapshotStore.JsonOptions)!.placing == "2"));
+            Assert.AreNotEqual(WebDataService.RunnerHistoryKey(profile.RunnerRecords[0]),
+                WebDataService.RunnerHistoryKey(profile.RunnerRecords[1]));
+        }
+
+        [TestMethod]
+        public void HistoryKeysIncludeRaceDateRatherThanRepeatingSeasonRaceIndex()
+        {
+            var profile = new JockeyProfileData(null, null, new[]
+            {
+                new RidingRecord
+                {
+                    index = 1, horse = "ALPHA",
+                    raceURL = "https://racing.hkjc.com/localresults?RaceDate=2025/01/05&Racecourse=ST&RaceNo=1"
+                },
+                new RidingRecord
+                {
+                    index = 1, horse = "ALPHA",
+                    raceURL = "https://racing.hkjc.com/localresults?RaceDate=2026/01/05&Racecourse=ST&RaceNo=1"
+                }
+            }, Array.Empty<string>());
+            Assert.AreEqual(2, ProfileHistoryRecords.Create(profile).Count);
+            Assert.Throws<InvalidDataException>(() => ProfileHistoryRecords.Create(profile with
+            {
+                RidingRecords = new[] { new RidingRecord { index = 1, horse = "ALPHA" } }
+            }));
+        }
+
+        [TestMethod]
+        public void ResultValidationAcceptsAPromotedStandbyButRejectsAnUnrelatedHorse()
+        {
+            var snapshot = SampleSnapshot();
+            snapshot.Cards[0].StandbyRaceCardEntries.Add(new RaceCardEntry { horseId = "H3" });
+            snapshot.RaceResults.Add(new RaceResult
+            {
+                raceNo = 5,
+                entries = new()
+                {
+                    new() { horseId = "H3", horseNo = 3 },
+                    new() { horseId = "WRONG_MEETING", horseNo = 4 }
+                }
+            });
+            var issue = SnapshotValidator.Validate(snapshot).Single(item => item.Rule == "Result horse not in entries");
+            StringAssert.Contains(issue.Detail, "WRONG_MEETING");
         }
     }
 }

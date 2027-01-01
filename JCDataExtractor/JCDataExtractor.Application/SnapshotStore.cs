@@ -16,10 +16,8 @@ namespace JCDataExtractor.Application
         int MissingCount);
 
     /// <summary>
-    /// Persistence for imported snapshots. Phase 1 ships a JSON-file store
-    /// (one file per import run, the same format the console writes) so the
-    /// UI works before the SQL Server decision; a Dapper/SQL Server store
-    /// can implement this interface later without UI changes.
+    /// Persistence for imported snapshot versions. The application uses
+    /// SqlSnapshotStore; JSON files remain available for migration and tests.
     /// </summary>
     public interface ISnapshotStore
     {
@@ -49,13 +47,23 @@ namespace JCDataExtractor.Application
         {
             Directory.CreateDirectory(_directory);
             var id = $"hkjc-{snapshot.RaceDate:yyyyMMdd}-{snapshot.RaceCourse}" +
-                     $"-{snapshot.CapturedAt:yyyyMMddHHmmss}";
+                     $"-{snapshot.CapturedAt:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
             var path = Path.Combine(_directory, id + ".json");
             var json = JsonSerializer.Serialize(snapshot, JsonOptions);
             // Write via a temp file so a crash cannot truncate a good snapshot.
             var tempPath = path + ".tmp";
-            await File.WriteAllTextAsync(tempPath, json, cancellationToken);
-            File.Move(tempPath, path, overwrite: true);
+            try
+            {
+                await File.WriteAllTextAsync(tempPath, json, cancellationToken);
+                File.Move(tempPath, path);
+            }
+            finally
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
             return id;
         }
 
@@ -82,8 +90,10 @@ namespace JCDataExtractor.Application
                     snapshot.RaceCourse,
                     snapshot.CapturedAt,
                     snapshot.Status,
-                    snapshot.Cards.Count,
-                    snapshot.Cards.Sum(card => card.RaceCardEntries?.Count ?? 0),
+                    snapshot.RaceNumbers.Count(),
+                    snapshot.RaceNumbers.Sum(number =>
+                        snapshot.Cards.FirstOrDefault(card => card.raceNo == number)?.RaceCardEntries?.Count
+                        ?? snapshot.RaceResults.FirstOrDefault(result => result.raceNo == number)?.entries.Count ?? 0),
                     snapshot.RaceResults.Count,
                     snapshot.RaceOdds.Count,
                     snapshot.MissingData.Count));

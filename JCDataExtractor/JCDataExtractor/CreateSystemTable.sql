@@ -1,132 +1,116 @@
-﻿--https://csharp2json.io/
---https://www.convertjson.com/json-to-sql.htm
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+DECLARE @lockResult int;
+EXEC @lockResult = sys.sp_getapplock @Resource = 'JCDataExtractor:schema',
+    @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 30000;
+IF @lockResult < 0 THROW 51000, 'Could not acquire racing schema lock.', 1;
+IF SCHEMA_ID('racing') IS NULL EXEC('CREATE SCHEMA racing');
 
-CREATE TABLE Jockey(
-   id   VARCHAR(30) NOT NULL PRIMARY KEY
-  ,name VARCHAR(30)
+IF OBJECT_ID('racing.Horse', 'U') IS NULL
+CREATE TABLE racing.Horse (
+    Id varchar(64) NOT NULL PRIMARY KEY,
+    Name nvarchar(256) NOT NULL,
+    ProfileJson nvarchar(max) NULL CHECK (ProfileJson IS NULL OR ISJSON(ProfileJson) = 1),
+    ProfileCapturedAt datetimeoffset NULL
+);
+IF OBJECT_ID('racing.Jockey', 'U') IS NULL
+CREATE TABLE racing.Jockey (
+    Id varchar(64) NOT NULL PRIMARY KEY,
+    Name nvarchar(256) NOT NULL,
+    ProfileJson nvarchar(max) NULL CHECK (ProfileJson IS NULL OR ISJSON(ProfileJson) = 1),
+    ProfileCapturedAt datetimeoffset NULL
+);
+IF OBJECT_ID('racing.Trainer', 'U') IS NULL
+CREATE TABLE racing.Trainer (
+    Id varchar(64) NOT NULL PRIMARY KEY,
+    Name nvarchar(256) NOT NULL,
+    ProfileJson nvarchar(max) NULL CHECK (ProfileJson IS NULL OR ISJSON(ProfileJson) = 1),
+    ProfileCapturedAt datetimeoffset NULL
 );
 
-CREATE TABLE JockeyRaceStats(
-   jockeyID  VARCHAR(30)	   not null PRIMARY KEY
-  ,[year]    smallint  NOT NULL PRIMARY KEY
-  ,count1st  smallint  NOT NULL
-  ,count2nd  smallint  NOT NULL
-  ,count3rd  smallint  NOT NULL
-  ,count4th  smallint  NOT NULL
-  ,count5th  smallint  NOT NULL
-  ,totalRide smallint  NOT NULL
-  ,stakesWon smallint  NOT NULL
+IF OBJECT_ID('racing.Meeting', 'U') IS NULL
+CREATE TABLE racing.Meeting (
+    RaceDate date NOT NULL,
+    RaceCourse varchar(2) NOT NULL CHECK (RaceCourse IN ('ST', 'HV')),
+    CapturedAt datetimeoffset NOT NULL,
+    CONSTRAINT PK_RacingMeeting PRIMARY KEY (RaceDate, RaceCourse)
+);
+IF OBJECT_ID('racing.QuarantinedSnapshot', 'U') IS NULL
+CREATE TABLE racing.QuarantinedSnapshot (
+    SourceFile nvarchar(260) NOT NULL PRIMARY KEY,
+    Reason nvarchar(max) NOT NULL,
+    Payload nvarchar(max) NOT NULL,
+    QuarantinedAt datetimeoffset NOT NULL DEFAULT SYSUTCDATETIME()
+);
+IF OBJECT_ID('racing.ImportSnapshot', 'U') IS NULL
+CREATE TABLE racing.ImportSnapshot (
+    Id varchar(100) NOT NULL PRIMARY KEY,
+    RaceDate date NOT NULL,
+    RaceCourse varchar(2) NOT NULL,
+    CapturedAt datetimeoffset NOT NULL,
+    Status varchar(10) NOT NULL,
+    RaceCount int NOT NULL,
+    EntryCount int NOT NULL,
+    ResultCount int NOT NULL,
+    OddsCount int NOT NULL,
+    MissingCount int NOT NULL,
+    Payload nvarchar(max) NOT NULL CHECK (ISJSON(Payload) = 1),
+    CONSTRAINT UQ_RacingSnapshotCapture UNIQUE (RaceDate, RaceCourse, CapturedAt),
+    CONSTRAINT FK_RacingSnapshotMeeting FOREIGN KEY (RaceDate, RaceCourse)
+        REFERENCES racing.Meeting (RaceDate, RaceCourse)
+);
+IF OBJECT_ID('racing.Race', 'U') IS NULL
+CREATE TABLE racing.Race (
+    RaceDate date NOT NULL,
+    RaceCourse varchar(2) NOT NULL,
+    RaceNo int NOT NULL CHECK (RaceNo BETWEEN 1 AND 12),
+    CardJson nvarchar(max) NULL CHECK (CardJson IS NULL OR ISJSON(CardJson) = 1),
+    ResultJson nvarchar(max) NULL CHECK (ResultJson IS NULL OR ISJSON(ResultJson) = 1),
+    CONSTRAINT PK_RacingRace PRIMARY KEY (RaceDate, RaceCourse, RaceNo),
+    CONSTRAINT FK_RacingRaceMeeting FOREIGN KEY (RaceDate, RaceCourse)
+        REFERENCES racing.Meeting (RaceDate, RaceCourse)
+);
+IF OBJECT_ID('racing.RaceRunner', 'U') IS NULL
+CREATE TABLE racing.RaceRunner (
+    RaceDate date NOT NULL,
+    RaceCourse varchar(2) NOT NULL,
+    RaceNo int NOT NULL,
+    HorseNo int NOT NULL CHECK (HorseNo > 0),
+    HorseId varchar(64) NULL REFERENCES racing.Horse(Id),
+    JockeyId varchar(64) NULL REFERENCES racing.Jockey(Id),
+    TrainerId varchar(64) NULL REFERENCES racing.Trainer(Id),
+    CardJson nvarchar(max) NULL CHECK (CardJson IS NULL OR ISJSON(CardJson) = 1),
+    ResultJson nvarchar(max) NULL CHECK (ResultJson IS NULL OR ISJSON(ResultJson) = 1),
+    CONSTRAINT PK_RacingRunner PRIMARY KEY (RaceDate, RaceCourse, RaceNo, HorseNo),
+    CONSTRAINT FK_RacingRunnerRace FOREIGN KEY (RaceDate, RaceCourse, RaceNo)
+        REFERENCES racing.Race (RaceDate, RaceCourse, RaceNo)
 );
 
-CREATE TABLE JockeyRidingRecord(
-   jockeyID    VARCHAR(30)	   not null
-  ,seasonRaceIndex        int NOT NULL PRIMARY KEY -- index for the whole season
-  ,raceNo       int NOT NULL -- daily no of race
-  ,raceURL      VARCHAR(30)
-  ,placing      VARCHAR(30)
-  ,trackCourse  VARCHAR(30)
-  ,distance     int NOT NULL
-  ,raceClass    VARCHAR(30)
-  ,going        VARCHAR(30)
-  ,horse        VARCHAR(30)
-  ,draw         int NOT NULL
-  ,rtg          int NOT NULL
-  ,trainer      VARCHAR(30)
-  ,gear         VARCHAR(30)
-  ,bodyWeight   int NOT NULL
-  ,actualWeight int NOT NULL
+IF OBJECT_ID('racing.HorseHistory', 'U') IS NULL
+CREATE TABLE racing.HorseHistory (
+    EntityId varchar(64) NOT NULL REFERENCES racing.Horse(Id),
+    Dataset varchar(64) NOT NULL,
+    RecordKey varchar(64) NOT NULL,
+    Payload nvarchar(max) NOT NULL CHECK (ISJSON(Payload) = 1),
+    CONSTRAINT PK_RacingHorseHistory PRIMARY KEY (EntityId, Dataset, RecordKey)
 );
-
-CREATE TABLE DrawStats(
-   id 		   INT  NOT NULL PRIMARY KEY
-  ,raceID      INT  NOT NULL
-  ,courseInfo  VARCHAR(30)
-  ,hotPercentW INT  NOT NULL
-  ,hotPercentP INT  NOT NULL
-  ,hotPercentF INT  NOT NULL
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID('racing.RaceRunner') AND name='UQ_RacingRunnerHorse')
+CREATE UNIQUE INDEX UQ_RacingRunnerHorse ON racing.RaceRunner (RaceDate, RaceCourse, RaceNo, HorseId)
+    WHERE HorseId IS NOT NULL;
+IF OBJECT_ID('racing.JockeyHistory', 'U') IS NULL
+CREATE TABLE racing.JockeyHistory (
+    EntityId varchar(64) NOT NULL REFERENCES racing.Jockey(Id),
+    Dataset varchar(64) NOT NULL,
+    RecordKey varchar(64) NOT NULL,
+    Payload nvarchar(max) NOT NULL CHECK (ISJSON(Payload) = 1),
+    CONSTRAINT PK_RacingJockeyHistory PRIMARY KEY (EntityId, Dataset, RecordKey)
 );
-
-CREATE TABLE DrawDetail(
-  drawStatID INT NOT NULL PRIMARY KEY
-  ,draw      INT NOT NULL PRIMARY KEY
-  ,runners   INT NOT NULL
-  ,win       INT NOT NULL
-  ,[second]  INT NOT NULL
-  ,third     INT NOT NULL
-  ,forth     INT NOT NULL
-  ,percentW  INT NOT NULL
-  ,percentQ  INT NOT NULL
-  ,percentP  INT NOT NULL
-  ,percentF  INT NOT NULL
+IF OBJECT_ID('racing.TrainerHistory', 'U') IS NULL
+CREATE TABLE racing.TrainerHistory (
+    EntityId varchar(64) NOT NULL REFERENCES racing.Trainer(Id),
+    Dataset varchar(64) NOT NULL,
+    RecordKey varchar(64) NOT NULL,
+    Payload nvarchar(max) NOT NULL CHECK (ISJSON(Payload) = 1),
+    CONSTRAINT PK_RacingTrainerHistory PRIMARY KEY (EntityId, Dataset, RecordKey)
 );
-
-CREATE TABLE Trainer(
-   id   VARCHAR(30) NOT NULL PRIMARY KEY
-  ,name VARCHAR(30)
-);
-
-CREATE TABLE TrainerRaceStat(
-   trainerID  VARCHAR(30)	   NOT NULL PRIMARY KEY
-  ,[year]    SMALLINT  NOT NULL PRIMARY KEY
-  ,count1st  SMALLINT  NOT NULL
-  ,count2nd  SMALLINT  NOT NULL
-  ,count3rd  SMALLINT  NOT NULL
-  ,count4th  SMALLINT  NOT NULL
-  ,count5th  SMALLINT  NOT NULL
-  ,totalRun  SMALLINT  NOT NULL
-  ,stakesWon SMALLINT  NOT NULL
-);
-
-CREATE TABLE TrainerRunnerRecord(
-   trainerID   VARCHAR(30) NOT NULL PRIMARY KEY
-  ,[index]      SMALLINT   NOT NULL PRIMARY KEY
-  ,raceURL      VARCHAR(30)
-  ,placing      VARCHAR(30)
-  ,trackCourse  VARCHAR(30)
-  ,distance     SMALLINT  NOT NULL
-  ,raceClass    VARCHAR(30)
-  ,going        VARCHAR(30)
-  ,horse        VARCHAR(30)
-  ,draw         SMALLINT  NOT NULL
-  ,rtg          SMALLINT  NOT NULL
-  ,winOdds      SMALLINT  NOT NULL
-  ,jockey       VARCHAR(30)
-  ,gear         VARCHAR(30)
-  ,bodyWeight   SMALLINT  NOT NULL
-  ,actualWeight SMALLINT  NOT NULL
-  ,horseFirst   VARCHAR(30)
-  ,horseSecond  VARCHAR(30)
-  ,horseThird   VARCHAR(30)
-);
-
-CREATE TABLE Horse(
-   id   VARCHAR(30) NOT NULL PRIMARY KEY
-  ,name VARCHAR(30)
-);
-
-CREATE TABLE HorseInfo(
-   horseId 					VARCHAR(30) NOT NULL PRIMARY KEY
-  ,countryOrigin            VARCHAR(30)
-  ,age                      SMALLINT  NOT NULL
-  ,colour                   VARCHAR(30)
-  ,sex                      VARCHAR(30)
-  ,importType               VARCHAR(30)
-  ,seasonStakes             SMALLINT  NOT NULL
-  ,totalStakes              SMALLINT  NOT NULL
-  ,countFirstThreeAndStarts VARCHAR(30)
-  ,countStartsInPast10Races SMALLINT  NOT NULL
-  ,currentStableLocation    VARCHAR(30)
-  ,arrivalDate              VARCHAR(19) NOT NULL
-  ,trainer                  VARCHAR(30)
-  ,[owner]                  VARCHAR(30)
-  ,currentRating            SMALLINT  NOT NULL
-  ,startofSeasonRating      SMALLINT  NOT NULL
-  ,sire                     VARCHAR(30)
-  ,dam                      VARCHAR(30)
-  ,damSire                  VARCHAR(30)
-);
-
-CREATE TABLE HorseSire(
-	sireName				VARCHAR(30) NOT NULL 
-	,horseId				VARCHAR(30) NOT NULL 
-)
+COMMIT TRANSACTION;

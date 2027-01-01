@@ -13,7 +13,7 @@ else
     <h1>@_snapshot.RaceDate.ToString("d MMM yyyy") · @CourseName(_snapshot.RaceCourse)</h1>
     <p class="sub">Import captured @_snapshot.CapturedAt.ToString("d MMM yyyy HH:mm") ·
         <span class="badge @_snapshot.Status">@_snapshot.Status</span> ·
-        @_snapshot.Cards.Count races · @_snapshot.RaceResults.Count results · @_snapshot.RaceOdds.Count odds pools</p>
+        @_snapshot.RaceNumbers.Count() races · @_snapshot.RaceResults.Count results · @_snapshot.RaceOdds.Count odds pools</p>
 
     @if (_snapshot.MissingData.Count > 0)
     {
@@ -32,19 +32,21 @@ else
         <thead><tr><th>Race</th><th>Name</th><th>Class</th><th>Distance</th><th>Going</th>
             <th>Course</th><th class="num">Runners</th><th>Result</th><th>Odds</th><th></th></tr></thead>
         <tbody>
-        @foreach (var card in _snapshot.Cards.OrderBy(c => c.raceNo))
+        @foreach (var number in _snapshot.RaceNumbers)
         {
+            var card = _snapshot.Cards.FirstOrDefault(card => card.raceNo == number);
+            var result = _snapshot.RaceResults.FirstOrDefault(result => result.raceNo == number);
             <tr>
-                <td>@card.raceNo</td>
-                <td>@card.raceName</td>
-                <td>@card.raceClass</td>
-                <td>@card.distance</td>
-                <td>@card.going</td>
-                <td>@card.courseType</td>
-                <td class="num">@(card.RaceCardEntries?.Count ?? 0)</td>
-                <td>@(_snapshot.RaceResults.Any(r => r.raceNo == card.raceNo) ? "✓" : "—")</td>
-                <td>@(_snapshot.RaceOdds.Any(o => o.raceNo == card.raceNo) ? "✓" : "—")</td>
-                <td><a href="meetings/@Id/race/@card.raceNo">Check entries →</a></td>
+                <td>@number</td>
+                <td>@(card?.raceName ?? result?.raceName)</td>
+                <td>@(card?.raceClass ?? result?.raceClass)</td>
+                <td>@(card?.distance ?? result?.distance)</td>
+                <td>@(card?.going ?? result?.going)</td>
+                <td>@(card?.courseType ?? result?.raceCourseType)</td>
+                <td class="num">@(card?.RaceCardEntries?.Count ?? result?.entries.Count ?? 0)</td>
+                <td>@(result != null ? "✓" : "—")</td>
+                <td>@(_snapshot.RaceOdds.Any(o => o.raceNo == number) ? "✓" : "—")</td>
+                <td><a href="meetings/@Id/race/@number">@(card == null ? "Review result →" : "Check entries →")</a></td>
             </tr>
         }
         </tbody>

@@ -134,10 +134,15 @@ namespace JCDataExtractor.Application
 
             if (raceDate.Date <= DateTime.Today)
             {
-                foreach (var card in snapshot.Cards)
+                // Archived results can outlive race cards. Probe every race
+                // independently so an unavailable card/result cannot hide later races.
+                var resultRaceNumbers = snapshot.IsPastMeeting
+                    ? Enumerable.Range(1, 12)
+                    : snapshot.Cards.Select(card => card.raceNo);
+                foreach (var raceNo in resultRaceNumbers)
                 {
-                    var result = await TryFetch($"race {card.raceNo} result",
-                        () => WebDataService.GetRaceResult(raceDate, course, card.raceNo));
+                    var result = await TryFetch($"race {raceNo} result",
+                        () => WebDataService.GetRaceResult(raceDate, course, raceNo));
                     if (result != null)
                     {
                         snapshot.RaceResults.Add(result);

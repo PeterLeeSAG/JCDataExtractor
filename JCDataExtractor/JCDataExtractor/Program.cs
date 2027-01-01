@@ -2,9 +2,10 @@ using JCDataExtractor.Application;
 using JCDataExtractor.Services;
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 
 // Exit codes: 0 = complete snapshot, 2 = partial snapshot written
-// (missingData non-empty), 1 = failure / no race cards, 64 = bad arguments.
+// (missing datasets or archived results only), 1 = import/database failure, 64 = bad arguments.
 Dictionary<string, string> options;
 try
 {
@@ -21,6 +22,11 @@ if (options.ContainsKey("--help"))
 {
     PrintUsage();
     return 0;
+}
+if (options.ContainsKey("--migrate-json") && options.Count != 1)
+{
+    Console.Error.WriteLine("--migrate-json must be used on its own.");
+    return 64;
 }
 
 var raceDate = DateTime.Today;
@@ -61,6 +67,50 @@ var importOptions = new ImportOptions
 {
     BatchDelay = TimeSpan.FromMilliseconds(batchDelayMs)
 };
+SqlSnapshotStore store;
+try
+{
+    var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Racing");
+    if (string.IsNullOrWhiteSpace(connectionString))
+        throw new InvalidOperationException("Set ConnectionStrings__Racing to the SQL Server connection string. JSON-only imports are disabled.");
+    var database = new DBDataService(connectionString);
+    await database.InitializeAsync();
+    var persistenceProgress = new Progress<ImportProgress>(step =>
+        Console.WriteLine($"{step.Dataset}: {(step.Succeeded ? "stored" : step.Detail)}"));
+    store = new SqlSnapshotStore(database, new ProfileService(new SqlEntityProfileStore(database)), persistenceProgress);
+    if (options.TryGetValue("--migrate-json", out var directory))
+    {
+        if (!Directory.Exists(directory)) throw new DirectoryNotFoundException(directory);
+        var partial = false;
+        foreach (var file in Directory.EnumerateFiles(directory, "*.json").Order())
+        {
+            var originalJson = await File.ReadAllTextAsync(file);
+            var oldSnapshot = JsonSerializer.Deserialize<MeetingSnapshot>(
+                originalJson, JsonSnapshotStore.JsonOptions)
+                ?? throw new InvalidDataException($"Invalid snapshot: {file}");
+            var invalid = SnapshotValidator.Validate(oldSnapshot)
+                .Where(issue => issue.Rule == "Result horse not in entries").ToList();
+            if (invalid.Count > 0)
+            {
+                await database.QuarantineSnapshotAsync(Path.GetFileName(file),
+                    string.Join(Environment.NewLine, invalid.Select(issue => $"{issue.Scope}: {issue.Detail}")), originalJson);
+                Console.Error.WriteLine($"Quarantined {Path.GetFileName(file)}: {invalid.Count} result/card mismatches. Original JSON retained in racing.QuarantinedSnapshot.");
+                partial = true;
+                continue;
+            }
+            Console.WriteLine($"Migrating {Path.GetFileName(file)} and its entity histories...");
+            Console.WriteLine($"Saved to database: {await store.SaveAsync(oldSnapshot)}");
+            partial |= oldSnapshot.Status == "Partial";
+        }
+        return partial ? 2 : 0;
+    }
+}
+catch (Exception exception) when (exception is SqlException or InvalidOperationException or IOException
+    or JsonException or ArgumentException)
+{
+    Console.Error.WriteLine($"Database import failed: {exception.Message}");
+    return 1;
+}
 var importService = new MeetingImportService();
 if (!options.ContainsKey("--date"))
 {
@@ -74,7 +124,27 @@ if (!options.ContainsKey("--date"))
 
 try
 {
+    if (!options.ContainsKey("--reimport"))
+    {
+        var existing = (await store.ListAsync()).FirstOrDefault(run =>
+            run.RaceDate.Date == raceDate.Date && run.RaceCourse == course && run.RaceCount > 0);
+        if (existing != null)
+        {
+            Console.WriteLine($"Already imported: {existing.Id}. Use --reimport to refresh this meeting.");
+            if (options.TryGetValue("--output", out var cachedOutput))
+            {
+                var cached = await store.LoadAsync(existing.Id)
+                    ?? throw new InvalidDataException("The saved meeting snapshot is missing.");
+                await File.WriteAllTextAsync(cachedOutput, JsonSerializer.Serialize(cached, JsonSnapshotStore.JsonOptions));
+                Console.WriteLine($"Exported the saved snapshot to {cachedOutput}");
+            }
+            return existing.Status == "Partial" ? 2 : 0;
+        }
+    }
     var snapshot = await importService.ImportAsync(raceDate, course, options: importOptions);
+    if (snapshot.Status == "Failed")
+        throw new InvalidOperationException("Import returned neither race cards nor archived results.");
+    var savedId = await store.SaveAsync(snapshot);
 
     var outputPath = options.TryGetValue("--output", out var explicitOutput)
         ? explicitOutput
@@ -85,24 +155,23 @@ try
     var json = JsonSerializer.Serialize(snapshot, JsonSnapshotStore.JsonOptions);
     await File.WriteAllTextAsync(outputPath, json);
 
-    Console.WriteLine($"Saved HKJC racing data to {outputPath}");
+    Console.WriteLine($"Saved HKJC racing data to SQL Server ({savedId}) and {outputPath}");
     Console.WriteLine($"Race cards: {snapshot.Cards.Count}; results: {snapshot.RaceResults.Count}; odds: {snapshot.RaceOdds.Count}; jockeys: {snapshot.JockeyRanking.Count}; trainers: {snapshot.TrainerRanking.Count}");
     if (snapshot.MissingData.Count > 0)
     {
         Console.Error.WriteLine($"Missing data ({snapshot.MissingData.Count}): {string.Join("; ", snapshot.MissingData)}");
     }
 
-    if (snapshot.Cards.Count == 0)
+    if (snapshot.Status == "Failed")
     {
         return 1;
     }
 
     // A partial snapshot must not look like complete success to scripts.
-    return snapshot.MissingData.Count > 0 ? 2 : 0;
+    return snapshot.Status == "Partial" ? 2 : 0;
 }
 catch (Exception exception) when (
-    exception is HkjcNoInformationException ||
-    exception is HttpRequestException)
+    exception is InvalidOperationException or HttpRequestException or SqlException or IOException or JsonException)
 {
     Console.Error.WriteLine($"HKJC scan failed: {exception.Message}");
     return 1;
@@ -111,7 +180,7 @@ catch (Exception exception) when (
 static void PrintUsage()
 {
     Console.Error.WriteLine(
-        "Usage: JCDataExtractor [--date yyyy-MM-dd] [--course ST|HV] [--output path] [--delay-ms 500] [--help]");
+        "Usage: JCDataExtractor [--date yyyy-MM-dd] [--course ST|HV] [--output path] [--delay-ms 500] [--reimport] [--migrate-json directory] [--help]");
     Console.Error.WriteLine(
         "Without --date, the next published race meeting is used. " +
         "Exit codes: 0 complete, 2 partial snapshot, 1 failure, 64 bad arguments.");
@@ -126,12 +195,18 @@ static Dictionary<string, string> ParseArguments(string[] arguments)
 {
     var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "--date", "--course", "--output", "--delay-ms"
+        "--date", "--course", "--output", "--delay-ms", "--migrate-json"
     };
     var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     for (var i = 0; i < arguments.Length; i++)
     {
         var argument = arguments[i];
+        if (argument == "--reimport")
+        {
+            if (!result.TryAdd("--reimport", "true"))
+                throw new ArgumentException("Duplicate --reimport option.");
+            continue;
+        }
         if (argument is "--help" or "-h")
         {
             result["--help"] = "true";

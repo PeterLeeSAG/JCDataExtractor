@@ -176,6 +176,7 @@ else
         _summary = (await Index.HorsesAsync())
             .FirstOrDefault(h => string.Equals(h.Id, Id, StringComparison.OrdinalIgnoreCase));
         _appearances = await Index.HorseAppearancesAsync(Id);
+        _profile = await Profiles.LoadHorseProfileAsync(Id);
     }
 
     private async Task RefreshAsync()
@@ -193,11 +194,16 @@ else
         {
             _profile = await Profiles.GetHorseProfileAsync(
                 Id, progress, _stopSource.Token,
-                new ImportOptions { BatchDelay = TimeSpan.FromMilliseconds(Math.Max(0, _batchDelayMs)) });
+                new ImportOptions { BatchDelay = TimeSpan.FromMilliseconds(Math.Max(0, _batchDelayMs)) }, refresh: true);
         }
         catch (OperationCanceledException)
         {
             _error = "Refresh stopped by user.";
+        }
+        catch (Exception exception) when (exception is SqlException or IOException or InvalidOperationException
+            or System.Text.Json.JsonException)
+        {
+            _error = exception.Message;
         }
         finally
         {
