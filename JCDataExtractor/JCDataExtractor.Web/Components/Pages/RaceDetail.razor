@@ -4,7 +4,7 @@
 
 <PageTitle>Race @RaceNo · JCDataExtractor</PageTitle>
 
-@if (_snapshot == null || _card == null)
+@if (_snapshot == null || (_card == null && _result == null))
 {
     <h1>Race @RaceNo</h1>
     <p>@(_loaded ? "Race not found in this snapshot." : "Loading…")</p>
@@ -12,12 +12,17 @@
 else
 {
     <p><a href="meetings/@Id">← Meeting</a></p>
-    <h1>@_snapshot.RaceDate.ToString("d MMM yyyy") · @_snapshot.RaceCourse · Race @_card.raceNo</h1>
-    <p class="sub">@_card.raceName · Class @_card.raceClass · @_card.distance M · Going @_card.going ·
-        @_card.courseType · captured @_snapshot.CapturedAt.ToString("d MMM HH:mm")</p>
+    <h1>@_snapshot.RaceDate.ToString("d MMM yyyy") · @_snapshot.RaceCourse · Race @RaceNo</h1>
+    <p class="sub">@(_card?.raceName ?? _result?.raceName) · Class @(_card?.raceClass ?? _result?.raceClass) ·
+        @(_card?.distance ?? _result?.distance) M · Going @(_card?.going ?? _result?.going) ·
+        @(_card?.courseType ?? _result?.raceCourseType) · captured @_snapshot.CapturedAt.ToString("d MMM HH:mm")</p>
+    @if (_card == null)
+    {
+        <div class="note">Archived results only. Pre-race cards and their entry details are unavailable.</div>
+    }
 
     <div class="tabs">
-        <button class="@(_tab == "entries" ? "on" : "")" @onclick='() => _tab = "entries"'>Entries</button>
+        <button class="@(_tab == "entries" ? "on" : "")" disabled="@(_card == null)" @onclick='() => _tab = "entries"'>Entries</button>
         <button class="@(_tab == "result" ? "on" : "")" @onclick='() => _tab = "result"'>Result &amp; payouts</button>
         <button class="@(_tab == "odds" ? "on" : "")" @onclick='() => _tab = "odds"'>Odds</button>
     </div>
@@ -59,7 +64,7 @@ else
             }
             </tbody>
         </table></div>
-        @if (_card.StandbyRaceCardEntries?.Count > 0)
+        @if (_card?.StandbyRaceCardEntries?.Count > 0)
         {
             <p><small>Stand-by starters: @string.Join(", ",
                 _card.StandbyRaceCardEntries.Select(e => e.horseName))</small></p>
@@ -179,6 +184,10 @@ else
         _card = _snapshot?.Cards.FirstOrDefault(card => card.raceNo == RaceNo);
         _result = _snapshot?.RaceResults.FirstOrDefault(result => result.raceNo == RaceNo);
         _odds = _snapshot?.RaceOdds.FirstOrDefault(odds => odds.raceNo == RaceNo);
+        if (_card == null && _result != null)
+        {
+            _tab = "result";
+        }
         _loaded = true;
     }
 }

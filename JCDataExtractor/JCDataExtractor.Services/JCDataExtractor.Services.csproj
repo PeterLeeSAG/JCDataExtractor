@@ -1,7 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="Dapper" Version="2.1.100" />
     <PackageReference Include="HtmlAgilityPack" Version="1.13.2" />
+    <!-- Pin the patched transitive dependency required by SqlClient. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -10,6 +14,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="JCDataExtractor.ServicesTests" />
+    <EmbeddedResource Include="..\JCDataExtractor\CreateSystemTable.sql" LogicalName="JCDataExtractor.DatabaseSchema.sql" />
   </ItemGroup>
 
 </Project>

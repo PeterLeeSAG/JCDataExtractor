@@ -1968,18 +1968,24 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             return new Tuple<List<RidingRecord>, bool>(result, isNextPage);
         }
 
-        public static async Task<List<RidingRecord>> GetFullRidingRecords(string jockeyID, string seasonType)
+        public static async Task<List<RidingRecord>> GetFullRidingRecords(string jockeyID, string seasonType,
+            TimeSpan? batchDelay = null, CancellationToken cancellationToken = default)
         {
             var result = new List<RidingRecord>();
             var pageID = 1;
             bool isNextPage;
             do
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var page = await GetRidingRecords(jockeyID, seasonType, pageID);
                 result.AddRange(page.Item1);
                 isNextPage = page.Item2;
                 pageID++;
+                if (isNextPage && batchDelay > TimeSpan.Zero)
+                    await Task.Delay(batchDelay.Value, cancellationToken);
             } while (isNextPage && pageID <= MaxRecordPages);
+            if (isNextPage)
+                throw new HkjcNoInformationException($"Riding history exceeds the {MaxRecordPages}-page safety limit; import is incomplete.");
 
             return DedupeBy(result, record =>
                 string.IsNullOrEmpty(record.raceURL)
@@ -2042,11 +2048,7 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
                 }
             }
 
-            result = DedupeBy(
-                result.Where(record => record.index > 0),
-                record => string.IsNullOrEmpty(record.raceURL)
-                    ? record.index.ToString(CultureInfo.InvariantCulture)
-                    : record.raceURL);
+            result = DedupeBy(result.Where(record => record.index > 0), RunnerHistoryKey);
 
             if (result.Count == 0)
             {
@@ -2056,23 +2058,61 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             return new Tuple<List<RunnerRecord>, bool>(result, isNextPage);
         }
 
-        public static async Task<List<RunnerRecord>> GetFullRunnerRecords(string trainerID, string seasonType)
+        internal static string RunnerHistoryKey(RunnerRecord record) =>
+            (string.IsNullOrEmpty(record.raceURL)
+                ? record.index.ToString(CultureInfo.InvariantCulture) : record.raceURL)
+            + "|" + record.horse.Trim().ToUpperInvariant();
+
+        public static async Task<List<RunnerRecord>> GetFullRunnerRecords(string trainerID, string seasonType,
+            TimeSpan? batchDelay = null, CancellationToken cancellationToken = default)
         {
             var result = new List<RunnerRecord>();
             var pageID = 1;
             bool isNextPage;
             do
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var page = await GetRunnerRecords(trainerID, seasonType, pageID);
                 result.AddRange(page.Item1);
                 isNextPage = page.Item2;
                 pageID++;
+                if (isNextPage && batchDelay > TimeSpan.Zero)
+                    await Task.Delay(batchDelay.Value, cancellationToken);
             } while (isNextPage && pageID <= MaxRecordPages);
+            if (isNextPage)
+                throw new HkjcNoInformationException($"Runner history exceeds the {MaxRecordPages}-page safety limit; import is incomplete.");
 
-            return DedupeBy(result, record =>
-                string.IsNullOrEmpty(record.raceURL)
-                    ? record.index.ToString(CultureInfo.InvariantCulture)
-                    : record.raceURL);
+            return DedupeBy(result, RunnerHistoryKey);
+        }
+
+        internal static void ValidateRaceResultIdentity(
+            string bodyText, DateTime raceDate, string course, int raceNo)
+        {
+            // HKJC silently falls back to the latest completed meeting
+            // or another race when the requested results are unavailable.
+            var meetingMatch = Regex.Match(bodyText,
+                @"Race Meeting:\s*(\d{2})/(\d{2})/(\d{4})\s+(Sha Tin|Happy Valley)",
+                RegexOptions.IgnoreCase);
+            var raceMatch = Regex.Match(bodyText, @"\bRACE\s+(\d+)\s*\(", RegexOptions.IgnoreCase);
+            if (!meetingMatch.Success || !raceMatch.Success)
+            {
+                throw new HkjcNoInformationException("HKJC result page has no verifiable meeting/race identity.");
+            }
+            if (!DateTime.TryParseExact(
+                    $"{meetingMatch.Groups[1].Value}/{meetingMatch.Groups[2].Value}/{meetingMatch.Groups[3].Value}",
+                    "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var pageDate))
+            {
+                throw new HkjcNoInformationException("HKJC result page has an invalid meeting date.");
+            }
+            var pageCourse = meetingMatch.Groups[4].Value
+                .StartsWith("Sha", StringComparison.OrdinalIgnoreCase) ? "ST" : "HV";
+            var pageRaceNo = ParseInt(raceMatch.Groups[1].Value);
+            if (pageDate != raceDate.Date || pageCourse != course || pageRaceNo != raceNo)
+            {
+                throw new HkjcNoInformationException(
+                    $"HKJC results for {raceDate:yyyy/MM/dd} at {course} race {raceNo} are unavailable " +
+                    $"(page shows {pageDate:yyyy/MM/dd} {pageCourse} race {pageRaceNo})");
+            }
         }
 
         public static async Task<RaceResult> GetRaceResult(DateTime raceDate, string raceCourse, int raceNo)
@@ -2083,30 +2123,7 @@ query rw_RacingSeasonPeriod($locSim: LocalSim) {
             var url = $"{BaseUrl}/en-us/local/information/localresults?RaceDate={date}&Racecourse={course}&RaceNo={raceNo}";
             var document = await GetDocumentAsync(url);
             var bodyText = NormalizeText(document.DocumentNode.InnerText);
-
-            // HKJC silently falls back to the latest completed meeting
-            // when results for the requested date are not published yet
-            // (e.g. importing on race morning). Verify the page really is
-            // the requested meeting, otherwise every race gets the same
-            // wrong field labelled as its result.
-            var meetingMatch = Regex.Match(bodyText,
-                @"Race Meeting:\s*(\d{2})/(\d{2})/(\d{4})\s+(Sha Tin|Happy Valley)",
-                RegexOptions.IgnoreCase);
-            if (meetingMatch.Success)
-            {
-                var pageDate = new DateTime(
-                    int.Parse(meetingMatch.Groups[3].Value),
-                    int.Parse(meetingMatch.Groups[2].Value),
-                    int.Parse(meetingMatch.Groups[1].Value));
-                var pageCourse = meetingMatch.Groups[4].Value
-                    .StartsWith("Sha", StringComparison.OrdinalIgnoreCase) ? "ST" : "HV";
-                if (pageDate != raceDate.Date || pageCourse != course)
-                {
-                    throw new HkjcNoInformationException(
-                        $"HKJC results for {date} at {course} race {raceNo} are not " +
-                        $"published yet (page shows {pageDate:yyyy/MM/dd} {pageCourse})");
-                }
-            }
+            ValidateRaceResultIdentity(bodyText, raceDate, course, raceNo);
 
             var result = new RaceResult
             {

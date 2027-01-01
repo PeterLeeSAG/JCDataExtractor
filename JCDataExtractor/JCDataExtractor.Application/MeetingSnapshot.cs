@@ -38,8 +38,12 @@ namespace JCDataExtractor.Application
         public List<DeclaredStarterVeterinaryRecord>? DeclaredStarterVeterinaryRecords { get; set; }
         public List<string> MissingData { get; set; } = new();
 
-        public string Status => Cards.Count == 0 ? "Failed"
-            : MissingData.Count > 0 ? "Partial" : "Complete";
+        [System.Text.Json.Serialization.JsonIgnore]
+        public IEnumerable<int> RaceNumbers => Cards.Select(card => card.raceNo)
+            .Concat(RaceResults.Select(result => result.raceNo)).Distinct().Order();
+
+        public string Status => Cards.Count == 0 && RaceResults.Count == 0 ? "Failed"
+            : Cards.Count == 0 || MissingData.Count > 0 ? "Partial" : "Complete";
     }
 
     /// <summary>Options for an import run.</summary>

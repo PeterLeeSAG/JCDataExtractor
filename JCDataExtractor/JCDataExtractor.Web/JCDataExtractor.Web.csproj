@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <UserSecretsId>dbbea0ed-e214-4b4b-8334-362bc1785f6a</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

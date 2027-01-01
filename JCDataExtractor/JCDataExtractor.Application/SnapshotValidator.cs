@@ -16,8 +16,10 @@ namespace JCDataExtractor.Application
             if (snapshot.Cards.Count == 0)
             {
                 issues.Add(new QualityIssue(
-                    "No race cards", "Error", meeting,
-                    "Import produced no race cards."));
+                    "No race cards", snapshot.RaceResults.Count > 0 ? "Warning" : "Error", meeting,
+                    snapshot.RaceResults.Count > 0
+                        ? "Archived results imported without pre-race cards."
+                        : "Import produced no race cards."));
             }
 
             foreach (var card in snapshot.Cards)
@@ -85,6 +87,7 @@ namespace JCDataExtractor.Application
                 }
 
                 var entryIds = (card.RaceCardEntries ?? new())
+                    .Concat(card.StandbyRaceCardEntries ?? new())
                     .Select(entry => entry.horseId)
                     .Where(id => !string.IsNullOrWhiteSpace(id))
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);

@@ -15,13 +15,49 @@ namespace JCDataExtractor.Application
     /// <summary>
     /// Aggregates horses/jockeys/trainers across all imported snapshots, so
     /// entity screens work from imported data without touching HKJC.
-    /// Latest snapshot per meeting wins for entries; results add placings.
+    /// Latest snapshot per meeting wins. Archived results supply runners
+    /// when a race's pre-race card is no longer available.
     /// </summary>
     public class EntityIndex
     {
         private readonly ISnapshotStore _store;
 
         public EntityIndex(ISnapshotStore store) => _store = store;
+
+        private record IndexedRunner(
+            int RaceNo, string HorseId, string HorseName, string BrandNo,
+            string Jockey, string JockeyId, string Trainer, string TrainerId,
+            string Rating, string Draw, int? Placing, double? WinOdds);
+
+        private static IEnumerable<IndexedRunner> Runners(MeetingSnapshot snapshot)
+        {
+            foreach (var number in snapshot.RaceNumbers)
+            {
+                var card = snapshot.Cards.FirstOrDefault(card => card.raceNo == number);
+                var result = snapshot.RaceResults.FirstOrDefault(result => result.raceNo == number);
+                if (card != null)
+                {
+                    foreach (var entry in card.RaceCardEntries)
+                    {
+                        var placing = result?.entries.FirstOrDefault(item =>
+                            string.Equals(item.horseId, entry.horseId, StringComparison.OrdinalIgnoreCase));
+                        yield return new IndexedRunner(number, entry.horseId, entry.horseName, entry.brandNo,
+                            entry.jockey, entry.jockeyId, entry.trainer, entry.trainerId, entry.rating,
+                            entry.draw, placing?.placing, placing?.winOdds);
+                    }
+                }
+                else if (result != null)
+                {
+                    foreach (var entry in result.entries)
+                    {
+                        yield return new IndexedRunner(number, entry.horseId, entry.horseName, "",
+                            entry.jockey, entry.jockeyId, entry.trainer, entry.trainerId, "",
+                            entry.draw.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                            entry.placing, entry.winOdds);
+                    }
+                }
+            }
+        }
 
         private async Task<List<(string Id, MeetingSnapshot Snapshot)>> LoadAllAsync(
             CancellationToken cancellationToken)
@@ -55,27 +91,27 @@ namespace JCDataExtractor.Application
                     .Select(entry => entry.horseId)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-                foreach (var entry in snapshot.Cards.SelectMany(card => card.RaceCardEntries))
+                foreach (var entry in Runners(snapshot))
                 {
-                    if (string.IsNullOrWhiteSpace(entry.horseId))
+                    if (string.IsNullOrWhiteSpace(entry.HorseId))
                     {
                         continue;
                     }
 
-                    horses.TryGetValue(entry.horseId, out var existing);
+                    horses.TryGetValue(entry.HorseId, out var existing);
                     var lastSeen = existing == null || snapshot.RaceDate > existing.LastSeen
                         ? snapshot.RaceDate : existing.LastSeen;
-                    horses[entry.horseId] = new HorseSummary(
-                        entry.horseId,
-                        entry.horseName,
-                        entry.brandNo,
+                    horses[entry.HorseId] = new HorseSummary(
+                        entry.HorseId,
+                        entry.HorseName,
+                        entry.BrandNo,
                         snapshot.RaceDate >= (existing?.LastSeen ?? DateTime.MinValue)
-                            ? entry.trainer : existing!.Trainer,
+                            ? entry.Trainer : existing!.Trainer,
                         (existing?.Appearances ?? 0) + 1,
-                        (existing?.Wins ?? 0) + (wins.Contains(entry.horseId) ? 1 : 0),
+                        (existing?.Wins ?? 0) + (wins.Contains(entry.HorseId) ? 1 : 0),
                         lastSeen,
                         snapshot.RaceDate >= (existing?.LastSeen ?? DateTime.MinValue)
-                            ? entry.rating : existing!.LastRating);
+                            ? entry.Rating : existing!.LastRating);
                 }
             }
 
@@ -88,23 +124,13 @@ namespace JCDataExtractor.Application
             var appearances = new List<HorseAppearance>();
             foreach (var (id, snapshot) in await LoadAllAsync(cancellationToken))
             {
-                foreach (var card in snapshot.Cards)
+                foreach (var entry in Runners(snapshot).Where(entry =>
+                             string.Equals(entry.HorseId, horseId, StringComparison.OrdinalIgnoreCase)))
                 {
-                    var entry = card.RaceCardEntries.FirstOrDefault(e =>
-                        string.Equals(e.horseId, horseId, StringComparison.OrdinalIgnoreCase));
-                    if (entry == null)
-                    {
-                        continue;
-                    }
-
-                    var result = snapshot.RaceResults
-                        .FirstOrDefault(r => r.raceNo == card.raceNo)?.entries
-                        .FirstOrDefault(e => string.Equals(
-                            e.horseId, horseId, StringComparison.OrdinalIgnoreCase));
                     appearances.Add(new HorseAppearance(
-                        snapshot.RaceDate, snapshot.RaceCourse, card.raceNo, id,
-                        entry.jockey, entry.trainer, entry.rating, entry.draw,
-                        result?.placing, result?.winOdds));
+                        snapshot.RaceDate, snapshot.RaceCourse, entry.RaceNo, id,
+                        entry.Jockey, entry.Trainer, entry.Rating, entry.Draw,
+                        entry.Placing, entry.WinOdds));
                 }
             }
 
@@ -131,10 +157,10 @@ namespace JCDataExtractor.Application
                     .Select(entry => isJockey ? entry.jockeyId : entry.trainerId)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-                foreach (var entry in snapshot.Cards.SelectMany(card => card.RaceCardEntries))
+                foreach (var entry in Runners(snapshot))
                 {
-                    var id = isJockey ? entry.jockeyId : entry.trainerId;
-                    var name = isJockey ? entry.jockey : entry.trainer;
+                    var id = isJockey ? entry.JockeyId : entry.TrainerId;
+                    var name = isJockey ? entry.Jockey : entry.Trainer;
                     if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
                     {
                         continue;
